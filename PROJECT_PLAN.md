@@ -72,7 +72,7 @@ Neither approach handles facts that are **true in different contexts** (prod vs 
 | P0-2 | Conflict engine (all 8 decisions above), pure Python, unit-tested | TESTED |
 | P0-3 | Dependency cascade → `NEEDS_REVIEW` with reason | TESTED |
 | P0-4 | Temporal queries: current, as-of date, expiry | TESTED |
-| P0-5 | Structured ingest API and demo scenario loader (runs with no LLM) | IN PROGRESS (loader + scenario tested; API pending) |
+| P0-5 | Structured ingest API and demo scenario loader (runs with no LLM) | DONE (API tests pending on laptop) |
 | P0-6 | LLM extractor (free tier) with fallback to structured mode | NOT STARTED |
 | P0-7 | UI: ingest panel, decision log, memory table, review queue | NOT STARTED |
 | P0-8 | Per-subject timeline view | NOT STARTED |
@@ -82,7 +82,7 @@ Neither approach handles facts that are **true in different contexts** (prod vs 
 |---|---|---|
 | P1-1 | Mini-benchmark: naive append-only store vs MemoryMesh, scored live | NOT STARTED |
 | P1-2 | `/ask` question answering with cited facts (LLM phrasing, falls back to raw facts) | NOT STARTED |
-| P1-3 | Review queue actions (accept / reject a disputed fact) | NOT STARTED |
+| P1-3 | Review queue actions (accept / reject a disputed fact) | TESTED (service layer) |
 | P1-4 | Public deployment (Render free tier or similar) | NOT STARTED |
 
 ### P2 — only if time remains

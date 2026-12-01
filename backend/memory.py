@@ -14,6 +14,10 @@ class IngestError(ValueError):
     """Bad input (unknown source, bad date, empty value...)."""
 
 
+class NotFoundError(LookupError):
+    """Requested fact / subject does not exist."""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -217,3 +221,64 @@ def ingest_fact(conn: sqlite3.Connection, fact: E.NewFact, source_id: int,
         "cascade": flagged,
         "warnings": warnings,
     }
+
+
+def review_fact(conn: sqlite3.Connection, fact_id: int, action: str,
+                today: str | None = None) -> dict:
+    """Human-in-the-loop decision on a DISPUTED or NEEDS_REVIEW fact.
+
+    needs_review + accept -> still valid, back to active
+    needs_review + reject -> retracted today (and its dependents are flagged)
+    disputed     + accept -> becomes the current fact; the old one becomes history
+    disputed     + reject -> rejected (kept for the audit trail, never current)
+    """
+    if action not in ("accept", "reject"):
+        raise IngestError("action must be 'accept' or 'reject'")
+    today = today or date.today().isoformat()
+    _check_date(today, "today")
+    row = conn.execute("SELECT * FROM facts WHERE id = ?", (fact_id,)).fetchone()
+    if row is None:
+        raise NotFoundError(f"Fact #{fact_id} not found")
+    if row["status"] not in ("disputed", "needs_review"):
+        raise IngestError(f"Fact #{fact_id} is '{row['status']}'; only disputed or "
+                          f"needs_review facts can be reviewed")
+
+    label = _fact_label(conn, fact_id)
+    flagged, replaced = [], None
+    with conn:
+        if row["status"] == "needs_review":
+            if action == "accept":
+                conn.execute("UPDATE facts SET status = 'active' WHERE id = ?", (fact_id,))
+                reason = f"Reviewer confirmed {label} is still valid."
+            else:
+                _close(conn, fact_id, "retracted", today)
+                flagged = cascade(conn, fact_id, f"was rejected by a reviewer on {today}")
+                reason = f"Reviewer rejected {label}; retracted as of {today}."
+        else:  # disputed
+            if action == "reject":
+                conn.execute("UPDATE facts SET status = 'rejected' WHERE id = ?", (fact_id,))
+                reason = f"Reviewer rejected disputed claim {label}. Kept for audit only."
+            else:
+                cur = conn.execute(
+                    """SELECT id, valid_from FROM facts
+                       WHERE subject = ? AND attribute = ? AND context IS ?
+                       AND status IN (?, ?) ORDER BY valid_from DESC LIMIT 1""",
+                    (row["subject"], row["attribute"], row["context"], *CURRENT_STATUSES),
+                ).fetchone()
+                boundary = row["valid_from"]
+                if cur is not None:
+                    replaced = cur["id"]
+                    boundary = max(cur["valid_from"], row["valid_from"])
+                    _close(conn, replaced, "historical", boundary, fact_id)
+                conn.execute("UPDATE facts SET status = 'active', valid_from = ? WHERE id = ?",
+                             (boundary, fact_id))
+                if replaced is not None:
+                    flagged = cascade(conn, replaced,
+                                      f"was overridden by reviewer-accepted #{fact_id}")
+                reason = (f"Reviewer accepted disputed claim {label}"
+                          + (f"; it replaces #{replaced} from {boundary}." if replaced
+                             else "."))
+        _log(conn, fact_id, replaced, f"REVIEW_{action.upper()}", reason, method="user")
+
+    return {"action": f"REVIEW_{action.upper()}", "fact_id": fact_id,
+            "target_fact_id": replaced, "reason": reason, "cascade": flagged}

@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS facts (
     value          TEXT NOT NULL,
     context        TEXT,
     status         TEXT NOT NULL CHECK (status IN
-                     ('active', 'historical', 'disputed', 'needs_review', 'retracted')),
+                     ('active', 'historical', 'disputed', 'needs_review',
+                      'retracted', 'rejected')),
     valid_from     TEXT NOT NULL,
     valid_to       TEXT,
     valid_until    TEXT,
