@@ -1,0 +1,179 @@
+"""MemoryMesh HTTP API (FastAPI).
+
+Thin layer: validate input with Pydantic, call backend.service, map errors
+to HTTP status codes. Run from the repo root:
+
+    uvicorn backend.app:app --reload
+
+Interactive API docs: http://127.0.0.1:8000/docs
+"""
+import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+from typing import List, Literal, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import db, service
+from .memory import IngestError, NotFoundError
+
+load_dotenv()
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+
+class _State:
+    conn = None
+    lock = threading.Lock()  # one SQLite connection, one request at a time
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _State.conn = db.connect(os.getenv("DB_PATH", "memorymesh.db"))
+    db.init_db(_State.conn)
+    yield
+    _State.conn.close()
+
+
+app = FastAPI(
+    title="MemoryMesh API",
+    version="0.2.0",
+    description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03).",
+    lifespan=lifespan,
+)
+
+
+def _run(fn, *args, **kwargs):
+    with _State.lock:
+        return fn(_State.conn, *args, **kwargs)
+
+
+@app.exception_handler(IngestError)
+async def _bad_request(request: Request, exc: IngestError):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(NotFoundError)
+async def _not_found(request: Request, exc: NotFoundError):
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+# ---------- request models ----------
+
+class DependencyRef(BaseModel):
+    subject: str = Field(min_length=1, max_length=100)
+    attribute: str = Field(min_length=1, max_length=100)
+    context: Optional[str] = Field(default=None, max_length=50)
+
+
+class FactInput(BaseModel):
+    subject: str = Field(min_length=1, max_length=100, examples=["web-01"])
+    attribute: str = Field(min_length=1, max_length=100, examples=["python_version"])
+    value: str = Field(min_length=1, max_length=300, examples=["3.12"])
+    context: Optional[str] = Field(default=None, max_length=50, examples=["prod"])
+    valid_from: Optional[date] = None
+    valid_until: Optional[date] = None
+    is_retraction: bool = False
+    depends_on: List[DependencyRef] = Field(default_factory=list, max_length=10)
+
+
+class IngestRequest(BaseModel):
+    source_id: int = Field(ge=1)
+    text: Optional[str] = Field(default=None, max_length=2000)
+    observed_at: Optional[date] = None
+    facts: Optional[List[FactInput]] = Field(default=None, max_length=20)
+
+
+class ReviewRequest(BaseModel):
+    action: Literal["accept", "reject"]
+    today: Optional[date] = None
+
+
+def _iso(d: Optional[date]) -> Optional[str]:
+    return d.isoformat() if d else None
+
+
+def _fact_dict(f: FactInput) -> dict:
+    d = f.model_dump()
+    d["valid_from"] = _iso(f.valid_from)
+    d["valid_until"] = _iso(f.valid_until)
+    return d
+
+
+# ---------- endpoints ----------
+
+@app.get("/api/health", tags=["system"])
+def health():
+    return _run(service.health)
+
+
+@app.get("/api/sources", tags=["system"])
+def sources():
+    return _run(service.list_sources)
+
+
+@app.post("/api/ingest", tags=["memory"])
+def ingest(req: IngestRequest):
+    facts = [_fact_dict(f) for f in req.facts] if req.facts else None
+    return _run(service.ingest, req.source_id, text=req.text, facts=facts,
+                observed_at=_iso(req.observed_at))
+
+
+@app.get("/api/facts", tags=["memory"])
+def facts(status: Optional[str] = None, subject: Optional[str] = None,
+          today: Optional[date] = None):
+    return _run(service.list_facts, status=status, subject=subject, today=_iso(today))
+
+
+@app.get("/api/facts/as-of", tags=["memory"])
+def facts_as_of(on_date: date = Query(alias="date"), subject: Optional[str] = None,
+                attribute: Optional[str] = None,
+                context: Optional[str] = Query(
+                    default=None, description="Omit for any context; empty for 'general'")):
+    return _run(service.facts_as_of, on_date.isoformat(), subject=subject,
+                attribute=attribute, context=context)
+
+
+@app.get("/api/subjects", tags=["memory"])
+def subjects():
+    return _run(service.list_subjects)
+
+
+@app.get("/api/subjects/{subject}/timeline", tags=["memory"])
+def timeline(subject: str, today: Optional[date] = None):
+    return _run(service.subject_timeline, subject, today=_iso(today))
+
+
+@app.get("/api/decisions", tags=["memory"])
+def decisions(limit: int = Query(default=200, ge=1, le=1000)):
+    return _run(service.list_decisions, limit)
+
+
+@app.get("/api/review", tags=["review"])
+def review_queue(today: Optional[date] = None):
+    return _run(service.get_review_queue, today=_iso(today))
+
+
+@app.post("/api/review/{fact_id}", tags=["review"])
+def review(fact_id: int, req: ReviewRequest):
+    return _run(service.review, fact_id, req.action, today=_iso(req.today))
+
+
+@app.post("/api/demo/reset", tags=["demo"])
+def demo_reset():
+    return _run(service.demo_reset)
+
+
+@app.post("/api/demo/load", tags=["demo"])
+def demo_load():
+    return _run(service.demo_load)
+
+
+# Frontend (registered last so /api/* routes take priority)
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

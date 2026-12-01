@@ -1,0 +1,89 @@
+"""HTTP-level tests. Need FastAPI + httpx installed (pip install -r requirements.txt).
+
+Skipped automatically where FastAPI isn't installed.
+"""
+import importlib
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
+    import backend.app as appmod
+    importlib.reload(appmod)
+    with TestClient(appmod.app) as c:
+        yield c
+
+
+def test_health(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+
+def test_frontend_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "MemoryMesh" in r.text
+
+
+def test_demo_load_and_as_of(client):
+    r = client.post("/api/demo/load")
+    assert r.status_code == 200
+    assert r.json()["summary"]["NEEDS_REVIEW"] == 2
+    r = client.get("/api/facts/as-of", params={"date": "2026-03-01", "subject": "web-01",
+                                                "attribute": "python_version",
+                                                "context": "prod"})
+    assert [f["value"] for f in r.json()] == ["3.8"]
+
+
+def test_ingest_structured(client):
+    r = client.post("/api/ingest", json={
+        "source_id": 1, "text": "db-01 runs Postgres 16",
+        "facts": [{"subject": "db-01", "attribute": "postgres_version", "value": "16",
+                   "valid_from": "2026-05-01"}]})
+    assert r.status_code == 200
+    assert r.json()["results"][0]["action"] == "NEW"
+
+
+def test_ingest_validation_errors(client):
+    bad_date = {"source_id": 1, "facts": [{"subject": "a", "attribute": "b", "value": "c",
+                                           "valid_from": "01-05-2026"}]}
+    assert client.post("/api/ingest", json=bad_date).status_code == 422
+    unknown_source = {"source_id": 99, "facts": [{"subject": "a", "attribute": "b",
+                                                  "value": "c"}]}
+    assert client.post("/api/ingest", json=unknown_source).status_code == 400
+    text_only = {"source_id": 1, "text": "web-01 runs 3.8"}
+    r = client.post("/api/ingest", json=text_only)
+    assert r.status_code == 400 and "Milestone 3" in r.json()["detail"]
+
+
+def test_review_flow(client):
+    client.post("/api/demo/load")
+    queue = client.get("/api/review").json()
+    disputed = next(f for f in queue if f["value"] == "3.9")
+    r = client.post(f"/api/review/{disputed['id']}", json={"action": "reject"})
+    assert r.status_code == 200 and r.json()["action"] == "REVIEW_REJECT"
+    r = client.post(f"/api/review/{disputed['id']}", json={"action": "reject"})
+    assert r.status_code == 400          # already reviewed
+    assert client.post("/api/review/9999", json={"action": "accept"}).status_code == 404
+    assert client.post(f"/api/review/{disputed['id']}",
+                       json={"action": "maybe"}).status_code == 422
+
+
+def test_timeline_and_subjects(client):
+    client.post("/api/demo/load")
+    assert client.get("/api/subjects/web-01/timeline").status_code == 200
+    assert client.get("/api/subjects/ghost/timeline").status_code == 404
+    names = [s["subject"] for s in client.get("/api/subjects").json()]
+    assert "web-01" in names
+
+
+def test_decisions_and_reset(client):
+    client.post("/api/demo/load")
+    assert len(client.get("/api/decisions", params={"limit": 5}).json()) == 5
+    client.post("/api/demo/reset")
+    assert client.get("/api/facts").json() == []
