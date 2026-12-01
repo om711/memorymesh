@@ -16,7 +16,7 @@
     },
     {
       "source": "CMDB",
-      "text": "billing-service on web-01 pins pandas 1.3, which needs web-01's Python 3.8.",
+      "text": "In prod, billing-service on web-01 pins pandas 1.3, which needs web-01's Python 3.8.",
       "facts": [{"subject": "billing-service", "attribute": "pandas_version", "value": "1.3", "context": "prod", "valid_from": "2026-01-12",
                  "depends_on": [{"subject": "web-01", "attribute": "python_version", "context": "prod"}]}],
       "expect": ["NEW"]

@@ -9,8 +9,9 @@ import sqlite3
 from collections import Counter
 from datetime import date
 
-from . import db, retrieval
+from . import db, extractor, retrieval
 from .engine import NewFact, norm_subject
+from .llm import LLMClient
 from .memory import IngestError, NotFoundError, ingest_fact, review_fact
 from .scenario import load_file, run_scenario
 
@@ -27,24 +28,50 @@ def _summary(results: list[dict]) -> dict:
     return {k: v for k, v in counts.items() if v}
 
 
-def health(conn: sqlite3.Connection) -> dict:
+def health(conn: sqlite3.Connection, llm: LLMClient | None = None) -> dict:
     n = conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
     return {"status": "ok", "database": "ok", "facts": n,
-            "llm": "not configured (Milestone 3)"}
+            "llm": llm.describe() if llm else "off (structured input only)",
+            "llm_enabled": bool(llm and llm.enabled)}
 
 
 def list_sources(conn) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY trust DESC")]
 
 
+def vocabulary(conn) -> tuple[dict[str, list[str]], list[str]]:
+    """Subjects -> attributes already in memory, plus known contexts (for the prompt)."""
+    vocab: dict[str, list[str]] = {}
+    for r in conn.execute("SELECT DISTINCT subject, attribute FROM facts ORDER BY subject"):
+        vocab.setdefault(r["subject"], []).append(r["attribute"])
+    contexts = [r[0] for r in conn.execute(
+        "SELECT DISTINCT context FROM facts WHERE context IS NOT NULL")]
+    return vocab, contexts
+
+
+def extract_preview(conn, text: str, observed_at: str | None = None,
+                    llm: LLMClient | None = None) -> dict:
+    """Run the extractor without saving anything (lets the UI show and edit facts)."""
+    vocab, contexts = vocabulary(conn)
+    return extractor.extract(text, observed_at or date.today().isoformat(), llm,
+                             vocab, contexts)
+
+
 def ingest(conn, source_id: int, text: str | None = None,
-           facts: list[dict] | None = None, observed_at: str | None = None) -> dict:
-    """Ingest structured facts. Free text needs the extractor (Milestone 3)."""
+           facts: list[dict] | None = None, observed_at: str | None = None,
+           llm: LLMClient | None = None) -> dict:
+    """Ingest structured facts, or extract them from free text with the LLM first."""
+    if db.source_by_id(conn, source_id) is None:
+        raise IngestError(f"Unknown source_id {source_id}")
+    extraction = None
     if not facts:
-        if text and text.strip():
-            raise IngestError("Free-text extraction is not enabled yet (Milestone 3). "
-                              "Send structured 'facts' for now.")
-        raise IngestError("Provide 'facts' (or 'text' once extraction is enabled).")
+        if not (text and text.strip()):
+            raise IngestError("Provide 'facts' or 'text'.")
+        extraction = extract_preview(conn, text, observed_at, llm)
+        facts = extraction["facts"]
+        if not facts:
+            raise IngestError("No facts could be extracted from that text. "
+                              "Rephrase it or enter the fact manually.")
     if len(facts) > MAX_FACTS_PER_REQUEST:
         raise IngestError(f"At most {MAX_FACTS_PER_REQUEST} facts per request")
 
@@ -59,7 +86,7 @@ def ingest(conn, source_id: int, text: str | None = None,
         )
         results.append(ingest_fact(conn, fact, source_id, raw_text=text,
                                    depends_on=fd.get("depends_on")))
-    return {"results": results, "summary": _summary(results)}
+    return {"results": results, "summary": _summary(results), "extraction": extraction}
 
 
 def list_facts(conn, status=None, subject=None, today=None) -> list[dict]:

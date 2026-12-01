@@ -88,18 +88,34 @@ def _fact_label(conn, fact_id) -> str:
     return f"#{fact_id} {r['subject']} {r['attribute']} = '{r['value']}'{ctx}"
 
 
-def _resolve_dependencies(conn, fact_id, depends_on) -> list[str]:
-    """Link fact_id to the CURRENT facts it depends on. Returns warnings."""
+def _find_current(conn, subj, attr, ctx):
+    return conn.execute(
+        """SELECT id FROM facts WHERE subject = ? AND attribute = ? AND context IS ?
+           AND status IN (?, ?) ORDER BY valid_from DESC LIMIT 1""",
+        (subj, attr, ctx, *CURRENT_STATUSES),
+    ).fetchone()
+
+
+def _resolve_dependencies(conn, fact_id, depends_on, own_context=None) -> list[str]:
+    """Link fact_id to the CURRENT facts it depends on. Returns warnings.
+
+    If the dependency gives no context (common with LLM extraction), try the
+    dependent fact's own context, then the only current fact for that
+    subject + attribute if there is exactly one.
+    """
     warnings = []
     for dep in depends_on or []:
         subj = E.norm_subject(dep["subject"])
         attr = E.norm_attribute(dep["attribute"])
         ctx = E.norm_context(dep.get("context"))
-        row = conn.execute(
-            """SELECT id FROM facts WHERE subject = ? AND attribute = ? AND context IS ?
-               AND status IN (?, ?) ORDER BY valid_from DESC LIMIT 1""",
-            (subj, attr, ctx, *CURRENT_STATUSES),
-        ).fetchone()
+        row = _find_current(conn, subj, attr, ctx)
+        if row is None and ctx is None and own_context is not None:
+            row = _find_current(conn, subj, attr, own_context)
+        if row is None and ctx is None:
+            rows = conn.execute(
+                """SELECT id FROM facts WHERE subject = ? AND attribute = ?
+                   AND status IN (?, ?)""", (subj, attr, *CURRENT_STATUSES)).fetchall()
+            row = rows[0] if len(rows) == 1 else None
         if row is None:
             warnings.append(f"Dependency not found: {subj} {attr} ({ctx or 'general'})")
             continue
@@ -209,7 +225,7 @@ def ingest_fact(conn: sqlite3.Connection, fact: E.NewFact, source_id: int,
         # IGNORED: nothing to persist except the log entry
 
         if fact_id is not None and a in (E.NEW, E.COEXIST, E.SUPERSEDE, E.REFINE):
-            warnings = _resolve_dependencies(conn, fact_id, depends_on)
+            warnings = _resolve_dependencies(conn, fact_id, depends_on, f.context)
 
         _log(conn, fact_id, decision.target_id, a, decision.reason, source, raw_text)
 

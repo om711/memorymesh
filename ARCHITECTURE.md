@@ -126,6 +126,7 @@ Input: new fact `N`, active facts `E` with the same normalised `subject` + `attr
 | GET | `/api/health` | Liveness + whether the LLM is reachable |
 | GET | `/api/sources` | List sources and trust |
 | POST | `/api/ingest` | `{text, source_id, observed_at, facts?}`. If `facts` is supplied, LLM extraction is skipped |
+| POST | `/api/extract` | `{text, observed_at?}` → extracted facts preview (saves nothing) |
 | GET | `/api/facts` | Filters: `status`, `subject`, `context` |
 | GET | `/api/facts/as-of` | `?date=YYYY-MM-DD` → facts valid on that date |
 | GET | `/api/subjects/{subject}/timeline` | All versions of all attributes, ordered |

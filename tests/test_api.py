@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setenv("LLM_PROVIDER", "none")   # never call a real LLM in tests
     import backend.app as appmod
     importlib.reload(appmod)
     with TestClient(appmod.app) as c:
@@ -58,7 +59,14 @@ def test_ingest_validation_errors(client):
     assert client.post("/api/ingest", json=unknown_source).status_code == 400
     text_only = {"source_id": 1, "text": "web-01 runs 3.8"}
     r = client.post("/api/ingest", json=text_only)
-    assert r.status_code == 400 and "Milestone 3" in r.json()["detail"]
+    assert r.status_code == 503 and "structured" in r.json()["detail"]
+
+
+def test_extract_endpoint_without_llm(client):
+    r = client.post("/api/extract", json={"text": "web-01 prod runs 3.8"})
+    assert r.status_code == 503
+    assert client.post("/api/extract", json={"text": ""}).status_code == 422
+    assert client.get("/api/health").json()["llm_enabled"] is False
 
 
 def test_review_flow(client):

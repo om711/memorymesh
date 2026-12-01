@@ -41,8 +41,9 @@ def test_ingest_structured_and_default_date(conn):
     assert service.list_facts(conn)[0]["valid_from"] == "2026-01-10"
 
 
-def test_ingest_text_only_explains_milestone(conn):
-    with pytest.raises(IngestError, match="Milestone 3"):
+def test_ingest_text_only_without_llm(conn):
+    from backend.llm import LLMUnavailable
+    with pytest.raises(LLMUnavailable):
         service.ingest(conn, cmdb(conn), text="web-01 runs Python 3.8")
 
 

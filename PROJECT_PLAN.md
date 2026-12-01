@@ -73,7 +73,7 @@ Neither approach handles facts that are **true in different contexts** (prod vs 
 | P0-3 | Dependency cascade → `NEEDS_REVIEW` with reason | TESTED |
 | P0-4 | Temporal queries: current, as-of date, expiry | TESTED |
 | P0-5 | Structured ingest API and demo scenario loader (runs with no LLM) | DONE (API tests pending on laptop) |
-| P0-6 | LLM extractor (free tier) with fallback to structured mode | NOT STARTED |
+| P0-6 | LLM extractor (free tier) with fallback to structured mode | DONE (fake-LLM tested; real accuracy pending) |
 | P0-7 | UI: ingest panel, decision log, memory table, review queue | NOT STARTED |
 | P0-8 | Per-subject timeline view | NOT STARTED |
 

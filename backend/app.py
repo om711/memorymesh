@@ -21,6 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import db, service
+from .extractor import ExtractionError
+from .llm import LLMError, LLMUnavailable, from_env
 from .memory import IngestError, NotFoundError
 
 load_dotenv()
@@ -29,6 +31,7 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 class _State:
     conn = None
+    llm = None
     lock = threading.Lock()  # one SQLite connection, one request at a time
 
 
@@ -36,13 +39,14 @@ class _State:
 async def lifespan(app: FastAPI):
     _State.conn = db.connect(os.getenv("DB_PATH", "memorymesh.db"))
     db.init_db(_State.conn)
+    _State.llm = from_env()
     yield
     _State.conn.close()
 
 
 app = FastAPI(
     title="MemoryMesh API",
-    version="0.2.0",
+    version="0.3.0",
     description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03).",
     lifespan=lifespan,
 )
@@ -61,6 +65,21 @@ async def _bad_request(request: Request, exc: IngestError):
 @app.exception_handler(NotFoundError)
 async def _not_found(request: Request, exc: NotFoundError):
     return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(ExtractionError)
+async def _extraction_failed(request: Request, exc: ExtractionError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(LLMUnavailable)
+async def _llm_unavailable(request: Request, exc: LLMUnavailable):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(LLMError)
+async def _llm_error(request: Request, exc: LLMError):
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
 
 
 # ---------- request models ----------
@@ -89,6 +108,11 @@ class IngestRequest(BaseModel):
     facts: Optional[List[FactInput]] = Field(default=None, max_length=20)
 
 
+class ExtractRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    observed_at: Optional[date] = None
+
+
 class ReviewRequest(BaseModel):
     action: Literal["accept", "reject"]
     today: Optional[date] = None
@@ -109,7 +133,7 @@ def _fact_dict(f: FactInput) -> dict:
 
 @app.get("/api/health", tags=["system"])
 def health():
-    return _run(service.health)
+    return _run(service.health, _State.llm)
 
 
 @app.get("/api/sources", tags=["system"])
@@ -121,7 +145,13 @@ def sources():
 def ingest(req: IngestRequest):
     facts = [_fact_dict(f) for f in req.facts] if req.facts else None
     return _run(service.ingest, req.source_id, text=req.text, facts=facts,
-                observed_at=_iso(req.observed_at))
+                observed_at=_iso(req.observed_at), llm=_State.llm)
+
+
+@app.post("/api/extract", tags=["memory"])
+def extract(req: ExtractRequest):
+    """Preview: free text -> structured facts. Saves nothing."""
+    return _run(service.extract_preview, req.text, _iso(req.observed_at), _State.llm)
 
 
 @app.get("/api/facts", tags=["memory"])
