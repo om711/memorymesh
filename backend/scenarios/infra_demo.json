@@ -23,7 +23,7 @@
     },
     {
       "source": "CMDB",
-      "text": "The nightly invoice job runs on billing-service.",
+      "text": "The nightly invoice job runs on billing-service and depends on billing-service's prod pandas version.",
       "facts": [{"subject": "invoice-job", "attribute": "runs_on", "value": "billing-service", "valid_from": "2026-01-15",
                  "depends_on": [{"subject": "billing-service", "attribute": "pandas_version", "context": "prod"}]}],
       "expect": ["NEW"]

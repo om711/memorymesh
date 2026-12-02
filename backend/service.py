@@ -139,3 +139,34 @@ def demo_load(conn, name: str = "infra_demo.json") -> dict:
     results = run_scenario(conn, scenario)
     return {"scenario": scenario["name"], "results": results,
             "summary": _summary(results)}
+
+
+def demo_scenario(name: str = "infra_demo.json") -> dict:
+    """The scripted statements, for the step-by-step demo player."""
+    scenario = load_file(name)
+    return {
+        "name": scenario["name"],
+        "description": scenario.get("description", ""),
+        "steps": [{"index": i, "source": s["source"], "text": s["text"]}
+                  for i, s in enumerate(scenario["steps"], start=1)],
+    }
+
+
+def demo_step(conn, index: int, name: str = "infra_demo.json") -> dict:
+    """Play one scripted statement (structured facts, no LLM needed).
+
+    Step 1 clears memory first, so the demo always starts clean.
+    """
+    scenario = load_file(name)
+    steps = scenario["steps"]
+    if not 1 <= index <= len(steps):
+        raise NotFoundError(f"Step {index} doesn't exist (1-{len(steps)})")
+    if index == 1:
+        db.reset_db(conn)
+    step = steps[index - 1]
+    one = {"name": scenario["name"], "steps": [step]}
+    results = run_scenario(conn, one)
+    for r in results:
+        r["step"] = index
+    return {"step": index, "total": len(steps), "source": step["source"],
+            "text": step["text"], "results": results, "summary": _summary(results)}

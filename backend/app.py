@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="MemoryMesh API",
-    version="0.3.0",
+    version="0.4.0",
     description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03).",
     lifespan=lifespan,
 )
@@ -202,6 +202,17 @@ def demo_reset():
 @app.post("/api/demo/load", tags=["demo"])
 def demo_load():
     return _run(service.demo_load)
+
+
+@app.get("/api/demo/scenario", tags=["demo"])
+def demo_scenario():
+    return service.demo_scenario()
+
+
+@app.post("/api/demo/step/{index}", tags=["demo"])
+def demo_step(index: int):
+    """Play statement `index` of the scripted scenario (1 resets memory first)."""
+    return _run(service.demo_step, index)
 
 
 # Frontend (registered last so /api/* routes take priority)

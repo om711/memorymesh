@@ -95,3 +95,14 @@ def test_decisions_and_reset(client):
     assert len(client.get("/api/decisions", params={"limit": 5}).json()) == 5
     client.post("/api/demo/reset")
     assert client.get("/api/facts").json() == []
+
+
+def test_demo_step_endpoints(client):
+    sc = client.get("/api/demo/scenario").json()
+    assert len(sc["steps"]) == 15
+    for i in range(1, 9):
+        r = client.post(f"/api/demo/step/{i}")
+        assert r.status_code == 200
+    assert r.json()["results"][0]["action"] == "SUPERSEDE"
+    assert len(r.json()["results"][0]["cascade"]) == 2
+    assert client.post("/api/demo/step/99").status_code == 404

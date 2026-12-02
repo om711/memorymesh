@@ -4,19 +4,159 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MemoryMesh</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 4rem auto; padding: 0 1rem; color: #1f2937; }
-    a { color: #2563eb; }
-    code { background: #f3f4f6; padding: 0.1rem 0.3rem; border-radius: 4px; }
-  </style>
+  <meta name="description" content="Conflict-aware long-term memory for AI assistants.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='8' cy='9' r='4' fill='%230E6B5A'/%3E%3Ccircle cx='24' cy='9' r='4' fill='%238B968F'/%3E%3Ccircle cx='16' cy='24' r='4' fill='%23B0245A'/%3E%3Cpath d='M8 9 24 9 16 24Z' fill='none' stroke='%231D2622' stroke-width='2'/%3E%3C/svg%3E">
 </head>
 <body>
-  <h1>MemoryMesh</h1>
-  <p>Conflict-aware long-term memory for AI assistants.</p>
-  <p>The full interface arrives in Milestone 4. For now:</p>
-  <ul>
-    <li><a href="/docs">Interactive API docs</a> (try <code>POST /api/demo/load</code>)</li>
-    <li><a href="/api/health">Health check</a></li>
-  </ul>
+  <a class="skip" href="#workspace">Skip to memory views</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M8 9 24 9 16 24Z" fill="none" stroke="currentColor" stroke-width="2"/>
+        <circle cx="8" cy="9" r="4" class="n-current"/>
+        <circle cx="24" cy="9" r="4" class="n-history"/>
+        <circle cx="16" cy="24" r="4" class="n-review"/>
+      </svg>
+      <span class="brand-name">MemoryMesh</span>
+    </div>
+    <p class="tagline">Keeps what an ops assistant knows correct as facts change.</p>
+    <p class="ai-status" id="ai-status" role="status">Checking AI reader…</p>
+  </header>
+
+  <main>
+    <section class="stage" aria-labelledby="stage-title">
+      <div class="player">
+        <h1 id="stage-title">Watch memory decide</h1>
+        <p class="lede">Fifteen statements about a fictional server arrive from sources you trust to different degrees. Some repeat, some contradict, some depend on each other. Play them one at a time.</p>
+        <div class="player-controls">
+          <button type="button" class="btn primary" id="btn-next">Play statement 1</button>
+          <button type="button" class="btn" id="btn-all">Play all</button>
+          <button type="button" class="btn quiet" id="btn-reset">Clear memory</button>
+        </div>
+        <p class="up-next" id="up-next"></p>
+        <ol class="progress" id="progress" aria-label="Scenario progress"></ol>
+      </div>
+      <article class="verdict" id="verdict" aria-live="polite" tabindex="-1">
+        <p class="verdict-empty">Each decision appears here: the statement, who said it, what memory did with it, and anything else it affected.</p>
+      </article>
+    </section>
+
+    <div class="workspace" id="workspace">
+      <aside class="composer" aria-labelledby="composer-title">
+        <h2 id="composer-title">Add a statement</h2>
+        <form id="form-read" novalidate>
+          <label for="in-text">What happened?</label>
+          <textarea id="in-text" rows="3" maxlength="2000" placeholder="web-01 prod was bumped to Python 3.13 last night"></textarea>
+          <div class="row">
+            <div class="field">
+              <label for="in-source">Source</label>
+              <select id="in-source"></select>
+            </div>
+            <div class="field">
+              <label for="in-observed">Observed on</label>
+              <input type="date" id="in-observed">
+            </div>
+          </div>
+          <button type="submit" class="btn primary" id="btn-read">Read statement</button>
+          <p class="hint" id="read-hint">The AI turns your sentence into facts. You check them before anything is saved.</p>
+        </form>
+
+        <div id="preview" class="preview" hidden>
+          <h3>Facts found</h3>
+          <ul class="notes" id="preview-notes"></ul>
+          <div id="preview-list"></div>
+          <div class="row actions">
+            <button type="button" class="btn primary" id="btn-save-preview">Save to memory</button>
+            <button type="button" class="btn quiet" id="btn-discard-preview">Discard</button>
+          </div>
+        </div>
+
+        <details class="manual" id="manual">
+          <summary>Enter a fact by hand</summary>
+          <form id="form-manual">
+            <div id="manual-fields"></div>
+            <fieldset class="dep">
+              <legend>Depends on (optional)</legend>
+              <div class="row three">
+                <div class="field"><label for="m-dep-subject">Subject</label><input id="m-dep-subject" maxlength="100" placeholder="web-01"></div>
+                <div class="field"><label for="m-dep-attribute">Property</label><input id="m-dep-attribute" maxlength="100" placeholder="python_version"></div>
+                <div class="field"><label for="m-dep-context">Environment</label><input id="m-dep-context" maxlength="50" placeholder="prod"></div>
+              </div>
+            </fieldset>
+            <button type="submit" class="btn primary">Save fact</button>
+          </form>
+        </details>
+        <p class="form-error" id="composer-error" role="alert"></p>
+      </aside>
+
+      <section class="views" aria-label="Memory views">
+        <div class="tabs" role="tablist" aria-label="Memory views">
+          <button type="button" role="tab" id="tab-decisions" aria-controls="panel-decisions" aria-selected="true">Decisions</button>
+          <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
+          <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1">Timeline</button>
+          <button type="button" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" tabindex="-1">Review <span class="count" id="review-count" hidden></span></button>
+        </div>
+
+        <div role="tabpanel" id="panel-decisions" aria-labelledby="tab-decisions" tabindex="0"></div>
+
+        <div role="tabpanel" id="panel-memory" aria-labelledby="tab-memory" tabindex="0" hidden>
+          <div class="filters">
+            <div class="field">
+              <label for="mem-asof">Show memory as it was on</label>
+              <input type="date" id="mem-asof">
+            </div>
+            <div class="field">
+              <label for="mem-status">Status</label>
+              <select id="mem-status">
+                <option value="">Any</option>
+                <option value="active">Current</option>
+                <option value="historical">History</option>
+                <option value="disputed">Disputed</option>
+                <option value="needs_review">Needs review</option>
+                <option value="retracted">Retracted</option>
+                <option value="rejected">Rejected</option>
+                <option value="expired">Expired</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="mem-subject">Subject</label>
+              <select id="mem-subject"><option value="">All</option></select>
+            </div>
+            <button type="button" class="btn quiet" id="mem-clear">Show everything</button>
+          </div>
+          <p class="asof-note" id="mem-asof-note" hidden></p>
+          <div class="table-wrap" id="memory-table"></div>
+        </div>
+
+        <div role="tabpanel" id="panel-timeline" aria-labelledby="tab-timeline" tabindex="0" hidden>
+          <div class="filters">
+            <div class="field">
+              <label for="tl-subject">Subject</label>
+              <select id="tl-subject"></select>
+            </div>
+            <ul class="legend" aria-label="Legend">
+              <li><span class="swatch tone-current"></span>Current</li>
+              <li><span class="swatch tone-history"></span>History</li>
+              <li><span class="swatch tone-review"></span>Needs review</li>
+              <li><span class="swatch tone-disputed"></span>Disputed claim</li>
+              <li><span class="swatch tone-retracted"></span>Retracted or rejected</li>
+            </ul>
+          </div>
+          <div id="timeline"></div>
+        </div>
+
+        <div role="tabpanel" id="panel-review" aria-labelledby="tab-review" tabindex="0" hidden></div>
+      </section>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><p class="noscript">MemoryMesh needs JavaScript. The API is still available at <a href="/docs">/docs</a>.</p></noscript>
+  <script src="/app.js"></script>
 </body>
 </html>

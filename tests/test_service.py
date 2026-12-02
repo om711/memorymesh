@@ -140,3 +140,30 @@ def test_review_is_logged(conn):
     service.review(conn, fact_id_of(conn, "3.9"), "reject")
     last = service.list_decisions(conn, limit=1)[0]
     assert last["action"] == "REVIEW_REJECT" and last["method"] == "user"
+
+
+def test_demo_scenario_lists_steps():
+    sc = service.demo_scenario()
+    assert len(sc["steps"]) == 15 and sc["steps"][0]["index"] == 1
+
+
+def test_demo_steps_match_full_load(conn):
+    full = service.demo_load(conn)
+    stepped = []
+    for i in range(1, 16):
+        stepped += service.demo_step(conn, i)["results"]
+    assert [r["action"] for r in stepped] == [r["action"] for r in full["results"]]
+    assert sum(len(r["cascade"]) for r in stepped) == 2
+
+
+def test_demo_step_one_resets(conn):
+    service.demo_load(conn)
+    out = service.demo_step(conn, 1)
+    assert out["total"] == 15 and len(service.list_facts(conn)) == 1
+
+
+def test_demo_step_out_of_range(conn):
+    with pytest.raises(NotFoundError):
+        service.demo_step(conn, 0)
+    with pytest.raises(NotFoundError):
+        service.demo_step(conn, 16)

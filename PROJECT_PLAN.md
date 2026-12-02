@@ -74,8 +74,8 @@ Neither approach handles facts that are **true in different contexts** (prod vs 
 | P0-4 | Temporal queries: current, as-of date, expiry | TESTED |
 | P0-5 | Structured ingest API and demo scenario loader (runs with no LLM) | DONE (API tests pending on laptop) |
 | P0-6 | LLM extractor (free tier) with fallback to structured mode | DONE (fake-LLM tested; real accuracy pending) |
-| P0-7 | UI: ingest panel, decision log, memory table, review queue | NOT STARTED |
-| P0-8 | Per-subject timeline view | NOT STARTED |
+| P0-7 | UI: ingest panel, decision log, memory table, review queue | DONE (browser-tested) |
+| P0-8 | Per-subject timeline view | DONE (browser-tested) |
 
 ### P1 — strongly improves competitiveness
 | # | Feature | Status |
@@ -89,7 +89,7 @@ Neither approach handles facts that are **true in different contexts** (prod vs 
 | # | Feature |
 |---|---|
 | P2-1 | Graph view (vis-network via CDN) |
-| P2-2 | "Time-travel" date slider over the whole memory |
+| P2-2 | "Time-travel" date slider over the whole memory (DONE as an "as it was on" date filter) |
 | P2-3 | Late-arriving historical facts that split an existing validity window |
 | P2-4 | Embedding-based fuzzy matching of attributes |
 
