@@ -180,7 +180,7 @@ memorymesh/
 │   ├── styles.css
 │   └── app.js
 ├── scripts/check_llm.py  # measures real LLM extraction
-├── docs/                 # screenshots, demo script, judge Q&A
+├── docs/screenshots/     # images used in the README
 ├── render.yaml           # Render free deployment
 ├── tests/                # engine, scenario, service, extractor, rate limit, benchmark, API
 ├── requirements.txt
