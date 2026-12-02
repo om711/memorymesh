@@ -9,7 +9,7 @@ import sqlite3
 from collections import Counter
 from datetime import date
 
-from . import db, extractor, retrieval
+from . import benchmark, db, extractor, retrieval
 from .engine import NewFact, norm_subject
 from .llm import LLMClient
 from .memory import IngestError, NotFoundError, ingest_fact, review_fact
@@ -170,3 +170,57 @@ def demo_step(conn, index: int, name: str = "infra_demo.json") -> dict:
         r["step"] = index
     return {"step": index, "total": len(steps), "source": step["source"],
             "text": step["text"], "results": results, "summary": _summary(results)}
+
+
+def run_benchmark() -> dict:
+    """Append-only log vs overwrite store vs MemoryMesh on the scenario questions."""
+    return benchmark.run()
+
+
+def memory_graph(conn, today=None) -> dict:
+    """Facts as nodes; 'depends on' and 'replaced by' links as edges.
+
+    Also returns, for each fact, every source that reported it (provenance)
+    and the subject ordering by dependency depth (for a left-to-right layout).
+    """
+    facts = retrieval.all_facts(conn, _today(today))
+    by_id = {f["id"]: f for f in facts}
+    edges = [{"from": r["fact_id"], "to": r["depends_on_fact_id"], "type": "depends_on"}
+             for r in conn.execute("SELECT fact_id, depends_on_fact_id FROM dependencies")]
+    edges += [{"from": f["id"], "to": f["superseded_by"], "type": "replaced_by"}
+              for f in facts if f["superseded_by"]]
+
+    evidence: dict[int, list[dict]] = {}
+    for r in conn.execute(
+            """SELECT ev.fact_id, ev.observed_at, ev.raw_text, s.name AS source_name, s.trust
+               FROM evidence ev JOIN sources s ON s.id = ev.source_id ORDER BY ev.id"""):
+        evidence.setdefault(r["fact_id"], []).append(
+            {"source": r["source_name"], "trust": r["trust"], "observed_at": r["observed_at"],
+             "text": r["raw_text"]})
+    for f in facts:
+        f["evidence"] = evidence.get(f["id"], [])
+
+    # Subject depth: 0 if it depends on nothing, else 1 + depth of what it depends on.
+    deps: dict[str, set[str]] = {}
+    for e in edges:
+        if e["type"] == "depends_on":
+            a, b = by_id[e["from"]]["subject"], by_id[e["to"]]["subject"]
+            if a != b:
+                deps.setdefault(a, set()).add(b)
+    depth: dict[str, int] = {}
+
+    def walk(s: str, seen: frozenset = frozenset()) -> int:
+        if s in depth:
+            return depth[s]
+        if s in seen:                      # dependency cycle between subjects
+            return 0
+        d = 1 + max((walk(t, seen | {s}) for t in deps.get(s, ())), default=-1)
+        depth[s] = d
+        return d
+
+    subjects = sorted({f["subject"] for f in facts})
+    for s in subjects:
+        walk(s)
+    order = sorted(subjects, key=lambda s: (depth[s], s))
+    return {"nodes": facts, "edges": edges,
+            "subjects": [{"subject": s, "depth": depth[s]} for s in order]}

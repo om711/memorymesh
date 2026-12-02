@@ -99,7 +99,9 @@
           <button type="button" role="tab" id="tab-decisions" aria-controls="panel-decisions" aria-selected="true">Decisions</button>
           <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
           <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1">Timeline</button>
+          <button type="button" role="tab" id="tab-graph" aria-controls="panel-graph" aria-selected="false" tabindex="-1">Graph</button>
           <button type="button" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" tabindex="-1">Review <span class="count" id="review-count" hidden></span></button>
+          <button type="button" role="tab" id="tab-compare" aria-controls="panel-compare" aria-selected="false" tabindex="-1">Compare</button>
         </div>
 
         <div role="tabpanel" id="panel-decisions" aria-labelledby="tab-decisions" tabindex="0"></div>
@@ -150,7 +152,28 @@
           <div id="timeline"></div>
         </div>
 
+        <div role="tabpanel" id="panel-graph" aria-labelledby="tab-graph" tabindex="0" hidden>
+          <div class="graph-head">
+            <p class="graph-intro">Each column is one subject. Things on the right depend on things to their left, so a change ripples rightwards. Select a fact to see where it came from and what it's connected to.</p>
+            <ul class="legend" aria-label="Legend">
+              <li><svg width="34" height="10" aria-hidden="true"><line x1="0" y1="5" x2="34" y2="5" class="key-dep hot"/></svg>Depends on, needs re-checking</li>
+              <li><svg width="34" height="10" aria-hidden="true"><line x1="0" y1="5" x2="34" y2="5" class="key-dep"/></svg>Depends on</li>
+              <li><svg width="34" height="10" aria-hidden="true"><line x1="0" y1="5" x2="34" y2="5" class="key-repl"/></svg>Replaced by</li>
+            </ul>
+          </div>
+          <div class="graph-wrap">
+            <div class="graph" id="graph"></div>
+            <aside class="graph-detail" id="graph-detail" aria-live="polite"></aside>
+          </div>
+        </div>
+
         <div role="tabpanel" id="panel-review" aria-labelledby="tab-review" tabindex="0" hidden></div>
+
+        <div role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" tabindex="0" hidden>
+          <p class="compare-intro">The same fifteen statements go into three memory designs. Each one then answers the same questions. Runs on a separate copy, so your memory isn't touched.</p>
+          <button type="button" class="btn primary" id="btn-compare">Run comparison</button>
+          <div id="compare-result"></div>
+        </div>
       </section>
     </div>
   </main>

@@ -130,13 +130,15 @@ Input: new fact `N`, active facts `E` with the same normalised `subject` + `attr
 | GET | `/api/facts` | Filters: `status`, `subject`, `context` |
 | GET | `/api/facts/as-of` | `?date=YYYY-MM-DD` → facts valid on that date |
 | GET | `/api/subjects/{subject}/timeline` | All versions of all attributes, ordered |
+| GET | `/api/graph` | Graph: facts as nodes, depends-on and replaced-by edges, evidence per fact, subjects ordered by dependency depth |
 | GET | `/api/decisions` | Decision log, newest first |
 | GET | `/api/review` | Disputed + needs-review facts |
 | POST | `/api/review/{fact_id}` | `{action: accept|reject}` (P1) |
-| POST | `/api/ask` | `{question, as_of?, context?}` → answer + facts used + sources (P1) |
 | POST | `/api/demo/reset` | Wipe and reseed sources |
 | POST | `/api/demo/load` | Run the scripted conflicting scenario |
-| POST | `/api/benchmark/run` | Naive vs MemoryMesh on the scenario question set (P1) |
+| GET | `/api/demo/scenario` | The scripted statements (for the step-by-step player) |
+| POST | `/api/demo/step/{n}` | Play statement n (1 clears memory first) |
+| POST | `/api/benchmark/run` | Append-only log vs overwrite store vs MemoryMesh, in a separate in-memory database |
 
 ## 7. AI component
 
@@ -153,6 +155,8 @@ Input: new fact `N`, active facts `E` with the same normalised `subject` + `attr
 - The frontend renders user text with `textContent`, never `innerHTML` → no stored XSS.
 - No auth (single-user demo). Stated as a known limitation.
 - LLM calls have a timeout; failures never crash ingest.
+- AI calls are rate-limited per visitor and overall (`backend/ratelimit.py`, HTTP 429), so a public deployment can't exhaust the free-tier quota.
+- On a 429 from the provider, the client waits for `Retry-After` (up to 30 s) and retries once.
 
 ## 9. Folder structure
 
@@ -167,13 +171,18 @@ memorymesh/
 │   ├── retrieval.py      # current / as-of / context queries
 │   ├── extractor.py      # LLM prompt + JSON validation + fallback
 │   ├── llm.py            # provider adapter (Gemini | Groq | none)
-│   ├── benchmark.py      # naive store vs MemoryMesh
+│   ├── benchmark.py      # append-only log, overwrite store vs MemoryMesh
+│   ├── ratelimit.py      # per-visitor and overall limits on AI calls
+│   ├── service.py        # framework-free logic behind each endpoint
 │   └── scenarios/infra_demo.json
 ├── frontend/
 │   ├── index.html
 │   ├── styles.css
 │   └── app.js
-├── tests/test_engine.py
+├── scripts/check_llm.py  # measures real LLM extraction
+├── docs/                 # screenshots, demo script, judge Q&A
+├── render.yaml           # Render free deployment
+├── tests/                # engine, scenario, service, extractor, rate limit, benchmark, API
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore

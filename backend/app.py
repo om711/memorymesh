@@ -24,6 +24,7 @@ from . import db, service
 from .extractor import ExtractionError
 from .llm import LLMError, LLMUnavailable, from_env
 from .memory import IngestError, NotFoundError
+from .ratelimit import AIGate, RateLimited
 
 load_dotenv()
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -32,6 +33,7 @@ FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 class _State:
     conn = None
     llm = None
+    gate = None
     lock = threading.Lock()  # one SQLite connection, one request at a time
 
 
@@ -40,13 +42,15 @@ async def lifespan(app: FastAPI):
     _State.conn = db.connect(os.getenv("DB_PATH", "memorymesh.db"))
     db.init_db(_State.conn)
     _State.llm = from_env()
+    _State.gate = AIGate(os.getenv("AI_LIMIT_PER_VISITOR", "8/60"),
+                         os.getenv("AI_LIMIT_OVERALL", "20/60"))
     yield
     _State.conn.close()
 
 
 app = FastAPI(
     title="MemoryMesh API",
-    version="0.4.0",
+    version="0.5.0",
     description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03).",
     lifespan=lifespan,
 )
@@ -65,6 +69,18 @@ async def _bad_request(request: Request, exc: IngestError):
 @app.exception_handler(NotFoundError)
 async def _not_found(request: Request, exc: NotFoundError):
     return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(RateLimited)
+async def _rate_limited(request: Request, exc: RateLimited):
+    return JSONResponse(status_code=429, content={"detail": str(exc)},
+                        headers={"Retry-After": "60"})
+
+
+def _gate(request: Request) -> None:
+    """Only requests that will call the LLM are limited."""
+    if _State.llm is not None and _State.llm.enabled:
+        _State.gate.check(request.client.host if request.client else "unknown")
 
 
 @app.exception_handler(ExtractionError)
@@ -142,15 +158,18 @@ def sources():
 
 
 @app.post("/api/ingest", tags=["memory"])
-def ingest(req: IngestRequest):
+def ingest(req: IngestRequest, request: Request):
     facts = [_fact_dict(f) for f in req.facts] if req.facts else None
+    if not facts:
+        _gate(request)
     return _run(service.ingest, req.source_id, text=req.text, facts=facts,
                 observed_at=_iso(req.observed_at), llm=_State.llm)
 
 
 @app.post("/api/extract", tags=["memory"])
-def extract(req: ExtractRequest):
+def extract(req: ExtractRequest, request: Request):
     """Preview: free text -> structured facts. Saves nothing."""
+    _gate(request)
     return _run(service.extract_preview, req.text, _iso(req.observed_at), _State.llm)
 
 
@@ -179,6 +198,12 @@ def timeline(subject: str, today: Optional[date] = None):
     return _run(service.subject_timeline, subject, today=_iso(today))
 
 
+@app.get("/api/graph", tags=["memory"])
+def graph(today: Optional[date] = None):
+    """Facts, 'depends on' and 'replaced by' links, and per-fact provenance."""
+    return _run(service.memory_graph, today=_iso(today))
+
+
 @app.get("/api/decisions", tags=["memory"])
 def decisions(limit: int = Query(default=200, ge=1, le=1000)):
     return _run(service.list_decisions, limit)
@@ -202,6 +227,12 @@ def demo_reset():
 @app.post("/api/demo/load", tags=["demo"])
 def demo_load():
     return _run(service.demo_load)
+
+
+@app.post("/api/benchmark/run", tags=["demo"])
+def benchmark_run():
+    """Compare MemoryMesh with two simple memory designs (separate in-memory copy)."""
+    return service.run_benchmark()
 
 
 @app.get("/api/demo/scenario", tags=["demo"])

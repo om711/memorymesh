@@ -34,7 +34,7 @@ const state = {
   nextStep: 1, stepTones: [],
   facts: [], factsById: new Map(), decisions: [], review: [], subjects: [],
   tab: 'decisions', preview: [], previewText: '', previewSource: null, previewObserved: '',
-  timelineSubject: '',
+  timelineSubject: '', graphSel: null,
 };
 
 // ---------- helpers ----------
@@ -284,7 +284,8 @@ function renderResult(r) {
       h('p', { class: 'ripple-head', text: `This change flagged ${n} dependent fact${n === 1 ? '' : 's'} for review` }),
       h('ol', null, r.cascade.map((c, i) => h('li', { style: { '--i': i } },
         factLabel(state.factsById.get(c.fact_id)),
-        h('span', { class: 'why' }, 'because it depends on ', factLabel(state.factsById.get(c.because_of))))))));
+        h('span', { class: 'why' }, 'because it depends on ', factLabel(state.factsById.get(c.because_of)))))),
+      h('button', { type: 'button', class: 'btn small', onclick: () => showOnGraph(r.cascade[0].fact_id), text: 'Show on graph' })));
   }
   if (r.warnings && r.warnings.length) {
     block.append(h('ul', { class: 'notes' }, r.warnings.map((w) => h('li', { text: w }))));
@@ -458,7 +459,7 @@ async function saveManual(ev) {
 }
 
 // ---------- tabs ----------
-const TABS = ['decisions', 'memory', 'timeline', 'review'];
+const TABS = ['decisions', 'memory', 'timeline', 'graph', 'review', 'compare'];
 
 function selectTab(name, focus = false) {
   state.tab = name;
@@ -488,7 +489,9 @@ async function renderTab() {
     if (state.tab === 'decisions') renderDecisions();
     if (state.tab === 'memory') await renderMemory();
     if (state.tab === 'timeline') renderTimeline();
+    if (state.tab === 'graph') await renderGraph();
     if (state.tab === 'review') renderReview();
+    // compare renders only when its button is pressed
   } catch (e) { toast(e.message, true); }
 }
 
@@ -685,6 +688,201 @@ function renderReview() {
   })));
 }
 
+// graph
+const SVGNS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+
+const G = { padL: 36, pad: 16, colW: 156, gap: 64, head: 30, groupHead: 22, nodeH: 42, nodeGap: 8, groupGap: 14 };
+
+function showOnGraph(factId) {
+  state.graphSel = factId;
+  selectTab('graph');
+  document.querySelector('.views').scrollIntoView({
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+
+function layoutGraph(g) {
+  const col = new Map(g.subjects.map((s, i) => [s.subject, i]));
+  const pos = new Map();
+  const groups = [];
+  let height = 0;
+  for (const s of g.subjects) {
+    const x = G.padL + col.get(s.subject) * (G.colW + G.gap);
+    let y = G.pad + G.head;
+    const facts = g.nodes.filter((n) => n.subject === s.subject);
+    const keys = [...new Set(facts.map((f) => `${f.attribute}|${f.context || ''}`))].sort();
+    for (const k of keys) {
+      const [attr, ctx] = k.split('|');
+      groups.push({ x, y, label: ctx ? `${attr} (${ctx})` : attr });
+      y += G.groupHead;
+      const members = facts.filter((f) => `${f.attribute}|${f.context || ''}` === k)
+        .sort((a, b) => (a.valid_from < b.valid_from ? -1 : a.valid_from > b.valid_from ? 1 : a.id - b.id));
+      members.forEach((f, i) => {
+        pos.set(f.id, { x, y, col: col.get(s.subject), idx: i });
+        y += G.nodeH + G.nodeGap;
+      });
+      y += G.groupGap;
+    }
+    height = Math.max(height, y);
+  }
+  const width = G.padL + G.pad + g.subjects.length * G.colW + Math.max(0, g.subjects.length - 1) * G.gap;
+  return { pos, groups, width: Math.max(width, 320), height: height + G.pad, col };
+}
+
+function edgePath(e, a, b) {
+  const midA = a.y + G.nodeH / 2; const midB = b.y + G.nodeH / 2;
+  if (e.type === 'replaced_by' && a.x === b.x) {
+    const bend = 10 + 4 * Math.min(5, Math.abs(b.idx - a.idx));
+    return `M ${a.x} ${midA} C ${a.x - bend} ${midA}, ${b.x - bend} ${midB}, ${b.x} ${midB}`;
+  }
+  if (a.col > b.col) {         // dependent on the right, dependency on the left
+    const x1 = a.x; const x2 = b.x + G.colW; const c = (x1 - x2) / 2;
+    return `M ${x1} ${midA} C ${x1 - c} ${midA}, ${x2 + c} ${midB}, ${x2} ${midB}`;
+  }
+  const x1 = a.x + G.colW; const x2 = b.x + G.colW; const bend = 40;   // same column or a cycle
+  return `M ${x1} ${midA} C ${x1 + bend} ${midA}, ${x2 + bend} ${midB}, ${x2} ${midB}`;
+}
+
+async function renderGraph() {
+  const box = $('graph');
+  const g = await api('/api/graph');
+  state.graph = g;
+  if (!g.nodes.length) {
+    fill(box, h('p', { class: 'empty', text: 'The graph appears once memory has facts. Play a few statements first.' }));
+    fill($('graph-detail'));
+    return;
+  }
+  const L = layoutGraph(g);
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  const arrow = (id, cls) => sv('marker', { id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' },
+    sv('path', { d: 'M 0 0 L 10 5 L 0 10 z', class: cls }));
+  const svg = sv('svg', { width: L.width, height: L.height, viewBox: `0 0 ${L.width} ${L.height}`, role: 'group', 'aria-label': 'Memory graph',
+    onclick: (ev) => { if (ev.target === svg) selectGraphNode(null); } },
+  sv('defs', null, arrow('arr-hot', 'ah-hot'), arrow('arr-dep', 'ah-dep'), arrow('arr-repl', 'ah-repl')));
+
+  for (const s of g.subjects) {
+    const x = G.padL + L.col.get(s.subject) * (G.colW + G.gap);
+    svg.append(sv('text', { x, y: G.pad + 14, class: 'g-subject', text: s.subject }));
+  }
+  for (const gr of L.groups) svg.append(sv('text', { x: gr.x, y: gr.y + 15, class: 'g-group', text: gr.label }));
+
+  const edgeLayer = sv('g', { class: 'edges' });
+  svg.append(edgeLayer);
+  for (const e of g.edges) {
+    const a = L.pos.get(e.from); const b = L.pos.get(e.to);
+    if (!a || !b) continue;
+    const from = byId.get(e.from);
+    const hot = e.type === 'depends_on' && from.status === 'needs_review';
+    const cls = e.type === 'replaced_by' ? 'edge repl' : `edge dep${hot ? ' hot' : ''}`;
+    edgeLayer.append(sv('path', { d: edgePath(e, a, b), class: cls, 'data-from': e.from, 'data-to': e.to,
+      'marker-end': `url(#${e.type === 'replaced_by' ? 'arr-repl' : hot ? 'arr-hot' : 'arr-dep'})` }));
+  }
+
+  for (const n of g.nodes) {
+    const p = L.pos.get(n.id);
+    const st = statusOf(n.effective_status);
+    const tone = n.status === 'rejected' ? 'retracted' : st.tone;
+    const label = `${n.subject} ${n.attribute} ${n.value}${n.context ? ` (${n.context})` : ''}: ${st.label}`;
+    const val = n.value.length > 17 ? `${n.value.slice(0, 16)}…` : n.value;
+    svg.append(sv('g', { class: `gnode tone-${tone}${['disputed', 'rejected'].includes(n.status) ? ' claim' : ''}`,
+      'data-id': n.id, transform: `translate(${p.x} ${p.y})`, tabindex: '0', role: 'button', 'aria-label': label,
+      onclick: () => selectGraphNode(n.id),
+      onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectGraphNode(n.id); } } },
+    sv('title', { text: label }),
+    sv('rect', { width: G.colW, height: G.nodeH, rx: 6 }),
+    sv('text', { x: 10, y: 18, class: 'g-value', text: val }),
+    sv('text', { x: 10, y: 34, class: 'g-status', text: st.label })));
+  }
+  fill(box, svg);
+  selectGraphNode(byId.has(state.graphSel) ? state.graphSel : null);
+}
+
+function selectGraphNode(id) {
+  state.graphSel = id;
+  const svg = $('graph').querySelector('svg');
+  if (!svg || !state.graph) return;
+  svg.classList.toggle('dim', id != null);
+  for (const el of svg.querySelectorAll('.on, .sel')) el.classList.remove('on', 'sel');
+  const detail = $('graph-detail');
+  if (id == null) {
+    fill(detail, h('p', { class: 'empty', text: 'Select a fact in the graph to see every source that reported it, its dates, and what it is connected to.' }));
+    return;
+  }
+  const byId = new Map(state.graph.nodes.map((n) => [n.id, n]));
+  const n = byId.get(id);
+  const near = new Set([id]);
+  for (const e of state.graph.edges) {
+    if (e.from === id || e.to === id) {
+      near.add(e.from); near.add(e.to);
+      svg.querySelector(`path[data-from="${e.from}"][data-to="${e.to}"]`)?.classList.add('on');
+    }
+  }
+  for (const nid of near) svg.querySelector(`.gnode[data-id="${nid}"]`)?.classList.add('on');
+  svg.querySelector(`.gnode[data-id="${id}"]`)?.classList.add('sel');
+
+  const linked = (type, dir) => state.graph.edges.filter((e) => e.type === type && (dir === 'out' ? e.from === id : e.to === id))
+    .map((e) => byId.get(dir === 'out' ? e.to : e.from)).filter(Boolean);
+  const list = (title, items) => (items.length ? [h('h4', { text: title }),
+    h('ul', { class: 'linked' }, items.map((m) => h('li', null,
+      h('button', { type: 'button', class: 'linklike', onclick: () => selectGraphNode(m.id) }, factLabel(m)), ' ', pill(statusOf(m.effective_status)))))] : null);
+  const until = n.valid_to ? fmtDate(n.valid_to) : (n.valid_until ? `expires ${fmtDate(n.valid_until)}` : 'now');
+  fill(detail,
+    pill(statusOf(n.effective_status)),
+    h('p', { class: 'gd-fact' }, factLabel(n)),
+    h('p', { class: 'gd-meta', text: `True ${fmtDate(n.valid_from)} to ${until}. Confidence ${Math.round(n.confidence * 100)}%.` }),
+    latestReason(n.id) ? h('p', { class: 'gd-reason', text: latestReason(n.id) }) : null,
+    h('h4', { text: n.evidence.length === 1 ? 'Reported by' : `Reported by ${n.evidence.length} sources` }),
+    h('ul', { class: 'evidence' }, n.evidence.map((ev) => h('li', null,
+      h('strong', { text: `${ev.source} (trust ${ev.trust.toFixed(1)})` }), `, ${fmtDate(ev.observed_at)}`,
+      ev.text ? h('q', { text: ev.text }) : null))),
+    list('Depends on', linked('depends_on', 'out')),
+    list('Needed by', linked('depends_on', 'in')),
+    list('Replaced', linked('replaced_by', 'in')),
+    list('Replaced by', linked('replaced_by', 'out')));
+}
+
+// compare
+async function runCompare() {
+  await withBusy($('btn-compare'), 'Running…', async () => {
+    const r = await api('/api/benchmark/run', { method: 'POST' });
+    const ids = r.systems.map((s) => s.id);
+    const shown = (v) => (v == null ? 'nothing' : v);
+    const cell = (ok, v) => h('td', { class: ok ? 'ok' : 'bad' },
+      h('span', { class: 'mark-ok', 'aria-hidden': 'true', text: ok ? '✓' : '✗' }),
+      h('span', { class: 'sr-only', text: ok ? 'Right: ' : 'Wrong: ' }),
+      h('code', { class: 'value', text: shown(v) }));
+    fill($('compare-result'),
+      h('div', { class: 'scoreline' }, r.systems.map((s) => h('div', { class: `score${s.id === 'memorymesh' ? ' ours' : ''}` },
+        h('p', { class: 'score-num', text: `${s.score}/${s.total}` }),
+        h('p', { class: 'score-name', text: s.name }),
+        h('p', { class: 'score-desc', text: s.description })))),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'compare' },
+        h('thead', null, h('tr', null,
+          h('th', { scope: 'col', text: 'Question' }), h('th', { scope: 'col', text: 'Right answer' }),
+          r.systems.map((s) => h('th', { scope: 'col', text: s.name })))),
+        h('tbody', null,
+          r.questions.map((q) => h('tr', null,
+            h('td', { text: q.question }),
+            h('td', null, h('code', { class: 'value', text: shown(q.expected) })),
+            ids.map((id) => cell(q.correct[id], q.answers[id])))),
+          h('tr', { class: 'cascade-row' },
+            h('td', { text: r.cascade.label }),
+            h('td', null, h('code', { class: 'value', text: String(r.cascade.expected) })),
+            ids.map((id) => cell(r.cascade[id] === r.cascade.expected, String(r.cascade[id]))))))),
+      h('p', { class: 'caveat', text: r.caveat }));
+  });
+}
+
 // ---------- start ----------
 function bind() {
   $('btn-next').addEventListener('click', playNext);
@@ -694,6 +892,7 @@ function bind() {
   $('btn-save-preview').addEventListener('click', savePreview);
   $('btn-discard-preview').addEventListener('click', discardPreview);
   $('form-manual').addEventListener('submit', saveManual);
+  $('btn-compare').addEventListener('click', runCompare);
   for (const t of TABS) $(`tab-${t}`).addEventListener('click', () => selectTab(t));
   document.querySelector('.tabs').addEventListener('keydown', onTabKey);
   for (const id of ['mem-asof', 'mem-status', 'mem-subject']) $(id).addEventListener('change', renderTab);

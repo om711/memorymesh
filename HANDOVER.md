@@ -1,13 +1,13 @@
 # HANDOVER
 
-_Last updated: 2 Dec 2026, Milestone 4_
+_Last updated: 2 Dec 2026, Milestone 5_
 
 ## Milestones
 1. Core engine: **done, tested**
 2. API: **done, verified on laptop** (96 passed, 1 Dec)
 3. LLM extraction: **done**. Real run 2: 15/15 memory decisions, 13/15 exact facts
 4. Frontend: **done**. Tested in Chrome with Playwright (21 checks) against a stand-in server; **not yet run against the real FastAPI app**
-5. Benchmark, `/api/ask`, deploy, README, demo video: not started
+5. Comparison, deployment files, README, demo script, judge Q&A, submission text: **done in code**. Deploy, video and submission are **your steps**
 
 ## Verification status
 - Build workspace: **88 passed, 1 skipped** (`test_api.py` needs FastAPI; not run there)
@@ -66,3 +66,30 @@ uvicorn backend.app:app --reload     # http://127.0.0.1:8000/docs
 1. Laptop: `python -m pytest -q` (expect 113), then `uvicorn backend.app:app --reload` and open http://127.0.0.1:8000
 2. Click through: Play statement 1 to 8 → see the ripple → Play all → Timeline → Review
 3. Milestone 5: benchmark, deploy, README with real screenshots, demo video
+
+
+## Milestone 5
+- `backend/benchmark.py` + **Compare** tab + `POST /api/benchmark/run`: append-only log 4/10, overwrite store 5/10, MemoryMesh 10/10; dependent facts flagged 0, 0, 2 (computed on each run; caveats shown on screen)
+- Scenario gained question "Python on 7 June, after the intern's note" (tests trust gating)
+- `backend/ratelimit.py`: AI calls limited per visitor (8/min) and overall (20/min) → HTTP 429 with a "enter by hand" message
+- `render.yaml` (plan: free; asks for LLM_API_KEY), `.python-version` (3.11)
+- README rewritten with measured results, caveats, prior art, third-party + AI disclosure; screenshots in `docs/screenshots/` (panels only; `ai-reader.png` is your own laptop screenshot)
+- `docs/DEMO_SCRIPT.md` (3½ min), `docs/JUDGE_QA.md`, `SUBMISSION_CHECKLIST.md` (paste-ready field text)
+- `/api/ask` deferred: listed as future work
+- (superseded below)
+
+## Your steps (in order)
+1. Copy files in; `python -m pytest -q` → 132; run the app, try the Compare tab; commit + push
+2. Deploy on Render (README → Deploy); check `/api/health`
+3. Record the video with `docs/DEMO_SCRIPT.md`; add URL + video link to README and `SUBMISSION_CHECKLIST.md`
+4. Work through `SUBMISSION_CHECKLIST.md`; submit by 5 Dec
+
+
+## Memory graph (2 Dec, after Milestone 5)
+- `GET /api/graph` (`service.memory_graph`): facts, depends-on + replaced-by edges, evidence per fact, subjects ordered by dependency depth (cycle-safe)
+- **Graph** tab: plain SVG, no library. Columns = subjects (cascade flows left to right); magenta = links into facts needing review; select a fact to highlight its links and see provenance + links in the side panel; keyboard Enter/Space selects; clicking empty space clears
+- Ripple panel has **Show on graph** (selects the first flagged fact)
+- Fits without horizontal scroll at 1366, 1440 and 1920 px (measured)
+- README now maps each official expected output to where it lives
+- Workspace: **123 passed, 1 skipped**; browser: **29/29 checks**. Laptop expectation: **136 passed** (123 + 13 API tests)
+- Feature freeze: evening of 4 Dec

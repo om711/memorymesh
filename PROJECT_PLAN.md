@@ -80,10 +80,10 @@ Neither approach handles facts that are **true in different contexts** (prod vs 
 ### P1 — strongly improves competitiveness
 | # | Feature | Status |
 |---|---|---|
-| P1-1 | Mini-benchmark: naive append-only store vs MemoryMesh, scored live | NOT STARTED |
-| P1-2 | `/ask` question answering with cited facts (LLM phrasing, falls back to raw facts) | NOT STARTED |
+| P1-1 | Mini-benchmark: naive append-only store vs MemoryMesh, scored live | DONE (10/10 vs 5/10 vs 4/10, measured) |
+| P1-2 | `/ask` question answering with cited facts (LLM phrasing, falls back to raw facts) | DEFERRED to future work (scope) |
 | P1-3 | Review queue actions (accept / reject a disputed fact) | TESTED (service layer) |
-| P1-4 | Public deployment (Render free tier or similar) | NOT STARTED |
+| P1-4 | Public deployment (Render free tier or similar) | READY (render.yaml); deploy pending |
 
 ### P2 — only if time remains
 | # | Feature |

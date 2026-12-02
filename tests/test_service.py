@@ -167,3 +167,34 @@ def test_demo_step_out_of_range(conn):
         service.demo_step(conn, 0)
     with pytest.raises(NotFoundError):
         service.demo_step(conn, 16)
+
+
+def test_memory_graph_after_demo(conn):
+    service.demo_load(conn)
+    g = service.memory_graph(conn)
+    deps = [e for e in g["edges"] if e["type"] == "depends_on"]
+    repl = [e for e in g["edges"] if e["type"] == "replaced_by"]
+    assert len(deps) == 2 and len(repl) == 3
+    order = [s["subject"] for s in g["subjects"]]
+    assert order.index("web-01") < order.index("billing-service") < order.index("invoice-job")
+    ids = {n["id"] for n in g["nodes"]}
+    assert all(e["from"] in ids and e["to"] in ids for e in g["edges"])
+
+
+def test_memory_graph_provenance_lists_every_source(conn):
+    service.demo_load(conn)
+    g = service.memory_graph(conn)
+    py38 = next(n for n in g["nodes"] if n["attribute"] == "python_version" and n["value"] == "3.8")
+    assert [e["source"] for e in py38["evidence"]] == ["CMDB", "Monitoring"]
+
+
+def test_memory_graph_empty_and_cyclic(conn):
+    assert service.memory_graph(conn) == {"nodes": [], "edges": [], "subjects": []}
+    from backend.engine import NewFact
+    from backend.memory import ingest_fact
+    a = ingest_fact(conn, NewFact("a", "v", "1", "2026-01-01"), 1)
+    b = ingest_fact(conn, NewFact("b", "v", "1", "2026-01-02"), 1,
+                    depends_on=[{"subject": "a", "attribute": "v"}])
+    conn.execute("INSERT INTO dependencies VALUES (?, ?)", (a["fact_id"], b["fact_id"]))
+    g = service.memory_graph(conn)            # subject cycle must not recurse forever
+    assert {s["subject"] for s in g["subjects"]} == {"a", "b"}

@@ -106,3 +106,38 @@ def test_demo_step_endpoints(client):
     assert r.json()["results"][0]["action"] == "SUPERSEDE"
     assert len(r.json()["results"][0]["cascade"]) == 2
     assert client.post("/api/demo/step/99").status_code == 404
+
+
+def test_benchmark_endpoint(client):
+    r = client.post("/api/benchmark/run")
+    assert r.status_code == 200
+    names = [s["name"] for s in r.json()["systems"]]
+    assert names == ["Append-only log", "Overwrite store", "MemoryMesh"]
+
+
+def test_ai_gate_returns_429(monkeypatch, tmp_path):
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    import backend.app as appmod
+    from tests.test_extractor import FakeLLM, one_fact
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "gate.db"))
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    monkeypatch.setenv("AI_LIMIT_PER_VISITOR", "1/60")
+    importlib.reload(appmod)
+    with TestClient(appmod.app) as c:
+        appmod._State.llm = FakeLLM(one_fact(), one_fact())
+        assert c.post("/api/extract", json={"text": "web-01 prod is on 3.12"}).status_code == 200
+        r = c.post("/api/extract", json={"text": "web-01 prod is on 3.13"})
+        assert r.status_code == 429 and "by hand" in r.json()["detail"]
+        # structured facts never touch the AI, so they are not limited
+        ok = c.post("/api/ingest", json={"source_id": 1, "facts": [
+            {"subject": "a", "attribute": "b", "value": "c"}]})
+        assert ok.status_code == 200
+
+
+def test_graph_endpoint(client):
+    client.post("/api/demo/load")
+    g = client.get("/api/graph").json()
+    assert len(g["edges"]) == 5 and g["subjects"][0]["subject"] == "web-01"
