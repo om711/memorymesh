@@ -187,9 +187,7 @@ memorymesh/
 ├── .env.example
 ├── .gitignore
 ├── README.md
-├── PROJECT_PLAN.md
-├── ARCHITECTURE.md
-└── HANDOVER.md
+└── ARCHITECTURE.md
 ```
 
 ## 10. Demo scenario (fictional infrastructure)

@@ -254,7 +254,7 @@ def test_placeholder_config_is_not_enabled():
     assert not c.enabled and "placeholder" in c.describe()
 
 
-# ---------- Milestone 3.2: dependency fallback, 429 retry, reasoning effort ----------
+# ---------- dependency fallback, 429 retry, reasoning effort ----------
 
 def test_dependency_without_context_uses_own_context(conn):
     from backend.engine import NewFact
