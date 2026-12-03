@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import db, service
+from .ask import AskError
 from .extractor import ExtractionError
 from .llm import LLMError, LLMUnavailable, from_env
 from .memory import IngestError, NotFoundError
@@ -50,7 +51,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="MemoryMesh API",
-    version="0.5.0",
+    version="0.6.0",
     description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03).",
     lifespan=lifespan,
 )
@@ -85,6 +86,11 @@ def _gate(request: Request) -> None:
 
 @app.exception_handler(ExtractionError)
 async def _extraction_failed(request: Request, exc: ExtractionError):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(AskError)
+async def _cant_answer(request: Request, exc: AskError):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
@@ -127,6 +133,14 @@ class IngestRequest(BaseModel):
 class ExtractRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     observed_at: Optional[date] = None
+
+
+class AskRequest(BaseModel):
+    question: Optional[str] = Field(default=None, max_length=300)
+    subject: Optional[str] = Field(default=None, max_length=100)
+    attribute: Optional[str] = Field(default=None, max_length=100)
+    context: Optional[str] = Field(default=None, max_length=50)
+    as_of: Optional[date] = None
 
 
 class ReviewRequest(BaseModel):
@@ -196,6 +210,23 @@ def subjects():
 @app.get("/api/subjects/{subject}/timeline", tags=["memory"])
 def timeline(subject: str, today: Optional[date] = None):
     return _run(service.subject_timeline, subject, today=_iso(today))
+
+
+@app.post("/api/ask", tags=["memory"])
+def ask(req: AskRequest, request: Request):
+    """Answer from memory, with context warnings. A question uses the AI to find what
+    you mean (rate-limited); subject + attribute skips the AI."""
+    if req.question and req.question.strip():
+        _gate(request)
+    return _run(service.ask, question=req.question, subject=req.subject,
+                attribute=req.attribute, context=req.context, on_date=_iso(req.as_of),
+                llm=_State.llm)
+
+
+@app.get("/api/vocabulary", tags=["memory"])
+def vocabulary():
+    """Subjects, their properties and the environments memory knows about."""
+    return _run(service.vocabulary_info)
 
 
 @app.get("/api/graph", tags=["memory"])

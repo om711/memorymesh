@@ -9,6 +9,7 @@ import sqlite3
 from collections import Counter
 from datetime import date
 
+from . import ask as ask_mod
 from . import benchmark, db, extractor, retrieval
 from .engine import NewFact, norm_subject
 from .llm import LLMClient
@@ -224,3 +225,36 @@ def memory_graph(conn, today=None) -> dict:
     order = sorted(subjects, key=lambda s: (depth[s], s))
     return {"nodes": facts, "edges": edges,
             "subjects": [{"subject": s, "depth": depth[s]} for s in order]}
+
+
+def vocabulary_info(conn) -> dict:
+    """What memory knows about: subjects, their properties, and environments."""
+    vocab, contexts = vocabulary(conn)
+    return {"subjects": vocab, "contexts": sorted(contexts)}
+
+
+def ask(conn, question: str | None = None, subject: str | None = None,
+        attribute: str | None = None, context: str | None = None,
+        on_date: str | None = None, llm: LLMClient | None = None, today=None) -> dict:
+    """Answer from memory. A question goes through the AI to become a lookup;
+    a subject + property skips the AI. The answer itself is always rule-based."""
+    today = _today(today)
+    notes: list[str] = []
+    if question and question.strip():
+        vocab, contexts = vocabulary(conn)
+        if not vocab:
+            raise IngestError("Memory is empty. Play the scenario or add a statement first.")
+        parsed = ask_mod.parse_question(question, today, llm, vocab, contexts)
+        lookup, notes, method = dict(parsed["lookup"]), list(parsed["notes"]), "ai"
+        if on_date:
+            lookup["date"] = on_date             # an explicit date wins over the question's
+    else:
+        if not (subject and subject.strip() and attribute and attribute.strip()):
+            raise IngestError("Ask a question, or choose a subject and a property.")
+        lookup, method = {"subject": subject, "attribute": attribute,
+                          "context": context or None, "date": on_date}, "form"
+    result = ask_mod.answer(conn, lookup["subject"], lookup["attribute"], lookup["context"],
+                            lookup["date"], today)
+    result.update(question=question if method == "ai" else None, method=method, notes=notes,
+                  model=llm.describe() if method == "ai" and llm else None)
+    return result

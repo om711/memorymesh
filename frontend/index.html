@@ -97,6 +97,7 @@
       <section class="views" aria-label="Memory views">
         <div class="tabs" role="tablist" aria-label="Memory views">
           <button type="button" role="tab" id="tab-decisions" aria-controls="panel-decisions" aria-selected="true">Decisions</button>
+          <button type="button" role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="false" tabindex="-1">Ask</button>
           <button type="button" role="tab" id="tab-memory" aria-controls="panel-memory" aria-selected="false" tabindex="-1">Memory</button>
           <button type="button" role="tab" id="tab-timeline" aria-controls="panel-timeline" aria-selected="false" tabindex="-1">Timeline</button>
           <button type="button" role="tab" id="tab-graph" aria-controls="panel-graph" aria-selected="false" tabindex="-1">Graph</button>
@@ -105,6 +106,33 @@
         </div>
 
         <div role="tabpanel" id="panel-decisions" aria-labelledby="tab-decisions" tabindex="0"></div>
+
+        <div role="tabpanel" id="panel-ask" aria-labelledby="tab-ask" tabindex="0" hidden>
+          <form id="form-ask" class="ask-form" novalidate>
+            <label for="ask-q">Ask what memory knows</label>
+            <div class="ask-row">
+              <input id="ask-q" type="text" maxlength="300" autocomplete="off" placeholder="What Python is web-01 prod on?">
+              <button type="submit" class="btn primary" id="btn-ask">Ask</button>
+            </div>
+            <div class="ask-date">
+              <label for="ask-asof">As it was on (optional)</label>
+              <input type="date" id="ask-asof">
+            </div>
+            <p class="hint" id="ask-hint">The AI only works out what you're asking about. The answer comes from memory's rules, with anything you should know before trusting it.</p>
+          </form>
+          <div class="suggest" id="ask-suggest" role="group" aria-label="Example questions"></div>
+          <details class="lookup" id="ask-lookup">
+            <summary>Look it up without the AI</summary>
+            <form id="form-lookup" class="lookup-form">
+              <div class="field"><label for="lk-subject">Subject</label><select id="lk-subject"></select></div>
+              <div class="field"><label for="lk-attribute">Property</label><select id="lk-attribute"></select></div>
+              <div class="field"><label for="lk-context">Environment</label><select id="lk-context"></select></div>
+              <div class="field"><label for="lk-asof">As it was on</label><input type="date" id="lk-asof"></div>
+              <button type="submit" class="btn">Look up</button>
+            </form>
+          </details>
+          <div id="ask-result" aria-live="polite"></div>
+        </div>
 
         <div role="tabpanel" id="panel-memory" aria-labelledby="tab-memory" tabindex="0" hidden>
           <div class="filters">

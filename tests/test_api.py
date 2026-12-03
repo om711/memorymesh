@@ -141,3 +141,14 @@ def test_graph_endpoint(client):
     client.post("/api/demo/load")
     g = client.get("/api/graph").json()
     assert len(g["edges"]) == 5 and g["subjects"][0]["subject"] == "web-01"
+
+
+def test_ask_endpoints(client):
+    client.post("/api/demo/load")
+    r = client.post("/api/ask", json={"subject": "web-01", "attribute": "python_version",
+                                      "context": "prod", "as_of": "2026-03-01"})
+    assert r.status_code == 200 and r.json()["answers"][0]["value"] == "3.8"
+    assert client.post("/api/ask", json={"question": "what python is prod on?"}).status_code == 503
+    assert client.post("/api/ask", json={"subject": "web-01"}).status_code == 400
+    assert client.post("/api/ask", json={"subject": "web-01", "attribute": "x", "as_of": "March"}).status_code == 422
+    assert "web-01" in client.get("/api/vocabulary").json()["subjects"]

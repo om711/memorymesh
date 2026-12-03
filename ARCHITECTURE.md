@@ -130,6 +130,8 @@ Input: new fact `N`, active facts `E` with the same normalised `subject` + `attr
 | GET | `/api/facts` | Filters: `status`, `subject`, `context` |
 | GET | `/api/facts/as-of` | `?date=YYYY-MM-DD` → facts valid on that date |
 | GET | `/api/subjects/{subject}/timeline` | All versions of all attributes, ordered |
+| POST | `/api/ask` | Question → lookup (LLM, validated against memory's vocabulary, rate-limited) or a direct lookup → rule-based answer per environment, with warnings (`backend/ask.py`) |
+| GET | `/api/vocabulary` | Subjects → properties, and known environments |
 | GET | `/api/graph` | Graph: facts as nodes, depends-on and replaced-by edges, evidence per fact, subjects ordered by dependency depth |
 | GET | `/api/decisions` | Decision log, newest first |
 | GET | `/api/review` | Disputed + needs-review facts |
@@ -171,6 +173,7 @@ memorymesh/
 │   ├── retrieval.py      # current / as-of / context queries
 │   ├── extractor.py      # LLM prompt + JSON validation + fallback
 │   ├── llm.py            # provider adapter (Gemini | Groq | none)
+│   ├── ask.py            # question → lookup (LLM), and the rule-based answer with warnings
 │   ├── benchmark.py      # append-only log, overwrite store vs MemoryMesh
 │   ├── ratelimit.py      # per-visitor and overall limits on AI calls
 │   ├── service.py        # framework-free logic behind each endpoint

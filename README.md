@@ -61,7 +61,7 @@ Same caveats: small, hand-written set; observed dates are given to the model.
 | Contradiction engine | `backend/engine.py`: nine decisions, trust-gated conflicts, human review queue |
 | Temporal reasoning | Validity dates, declared expiry, late-arriving history, "as it was on" queries, **Timeline** tab |
 | Provenance tracker | Every report stored as evidence; the Graph detail panel lists each source, trust, date and original sentence |
-| Context-aware retrieval | Environment-scoped facts and date-scoped queries (`/api/facts/as-of`); plain-English Q&A is future work |
+| Context-aware retrieval | **Ask** tab: a question in plain English (or a lookup form) answered by the rules for the right environment and date, with the source, confidence and warnings: disputed claims, facts needing review, expiry, retraction, and what has changed since |
 | Demo with conflicting information | 15-statement scripted scenario, played step by step |
 
 ## Features
@@ -70,11 +70,14 @@ Same caveats: small, hand-written set; observed dates are given to the model.
 - **Add a statement in plain English**: the AI reader turns it into facts, and you check and edit them before saving
 - **Enter facts by hand**: the whole system works with the AI switched off
 - **Decision log**: every decision with a plain-English reason; flagged facts nested under their cause
+- **Ask MemoryMesh**: "What Python is web-01 prod on?" or "…on 1 March?" The AI only works out what you're asking about, choosing from names already in memory; the answer comes from the rules, with its source, confidence and anything to know before relying on it. A lookup form gives the same answer with the AI off
 - **Memory graph**: one column per subject, ordered so changes ripple left to right; magenta links show the cascade path; select any fact to see every source that reported it and what it's connected to
 - **Memory table** with an "as it was on" date filter (time travel)
 - **Timeline**: every value of every property over time, disputed claims on their own row
 - **Review queue**: accept or reject disputed and flagged facts; each review is logged as a human decision
 - **Compare**: the measured comparison above, rerun live
+
+![An answer with its source and two warnings: a disputed claim, and dependent facts needing review](docs/screenshots/ask.png)
 
 ![Memory graph with the cascade path and provenance panel](docs/screenshots/graph.png)
 
@@ -94,7 +97,7 @@ flowchart LR
     RET --> DB
 ```
 
-**The AI reads; the rules decide.** The LLM only turns free text into structured facts (subject, property, value, environment, dates, dependencies). Every memory decision is made by unit-tested rules in `backend/engine.py`, so each one is explainable, repeatable, and still works when the LLM is down or rate-limited.
+**The AI reads; the rules decide.** The LLM only turns free text into structured facts, and questions into lookups that may only name what is already in memory (subject, property, value, environment, dates, dependencies). Every memory decision is made by unit-tested rules in `backend/engine.py`, so each one is explainable, repeatable, and still works when the LLM is down or rate-limited.
 
 Safeguards on the AI side: the prompt includes property names already in memory so the model reuses them; every reply is validated (bad fields dropped with a note, one retry, then a clear error); near-duplicate property names are mapped to existing ones (except when the digits differ, e.g. ipv4 vs ipv6); identical prompts are cached; and the public deployment rate-limits AI calls per visitor.
 
@@ -160,6 +163,8 @@ Interactive docs at `/docs`.
 | GET | `/api/facts/as-of?date=` | What was true on a date |
 | GET | `/api/subjects` | Subjects with counts |
 | GET | `/api/subjects/{subject}/timeline` | Every version for one subject |
+| POST | `/api/ask` | `{"question": …}` (AI finds the lookup; rate-limited) or `{"subject", "attribute", "context", "as_of"}` (no AI) → answers with context warnings |
+| GET | `/api/vocabulary` | Subjects, their properties and environments in memory |
 | GET | `/api/graph` | Facts, "depends on" and "replaced by" links, per-fact sources |
 | GET | `/api/decisions` | Decision log with reasons |
 | GET | `/api/review` | Disputed and flagged facts |
@@ -189,7 +194,7 @@ Tests cover every decision rule, the full scenario, transitive and cyclic depend
 
 ## Future work
 
-Learned source trust from review outcomes; question answering over memory (`/api/ask`) with cited facts; multi-valued properties; Postgres; per-team authentication; connectors that ingest from a real CMDB, monitoring and tickets.
+Learned source trust from review outcomes; follow-up questions in Ask; multi-valued properties; Postgres; per-team authentication; connectors that ingest from a real CMDB, monitoring and tickets.
 
 ## Prior art, and what is ours
 

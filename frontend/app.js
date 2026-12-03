@@ -34,7 +34,7 @@ const state = {
   nextStep: 1, stepTones: [],
   facts: [], factsById: new Map(), decisions: [], review: [], subjects: [],
   tab: 'decisions', preview: [], previewText: '', previewSource: null, previewObserved: '',
-  timelineSubject: '', graphSel: null,
+  timelineSubject: '', graphSel: null, vocab: { subjects: {}, contexts: [] },
 };
 
 // ---------- helpers ----------
@@ -459,7 +459,7 @@ async function saveManual(ev) {
 }
 
 // ---------- tabs ----------
-const TABS = ['decisions', 'memory', 'timeline', 'graph', 'review', 'compare'];
+const TABS = ['decisions', 'ask', 'memory', 'timeline', 'graph', 'review', 'compare'];
 
 function selectTab(name, focus = false) {
   state.tab = name;
@@ -487,6 +487,7 @@ function onTabKey(ev) {
 async function renderTab() {
   try {
     if (state.tab === 'decisions') renderDecisions();
+    if (state.tab === 'ask') await renderAsk();
     if (state.tab === 'memory') await renderMemory();
     if (state.tab === 'timeline') renderTimeline();
     if (state.tab === 'graph') await renderGraph();
@@ -851,6 +852,91 @@ function selectGraphNode(id) {
     list('Replaced by', linked('replaced_by', 'out')));
 }
 
+// ask
+const SUGGESTIONS = [
+  'What Python is web-01 prod on?',
+  'What Python did web-01 prod run on 1 March 2026?',
+  'Who had temporary admin access on web-01 on 20 June 2026?',
+  'Is web-01 still behind lb-legacy?',
+];
+const WARN_TONE = { disputed: 'disputed', review: 'review', expired: 'history', retracted: 'retracted', changed: 'current', none: 'history' };
+
+async function renderAsk() {
+  const on = state.health && state.health.llm_enabled;
+  $('btn-ask').disabled = !on;
+  $('ask-hint').textContent = on
+    ? "The AI only works out what you're asking about. The answer comes from memory's rules, with anything you should know before trusting it."
+    : 'The AI reader is off, so questions in plain English are unavailable. Use the lookup below: it gives the same answer.';
+  if (!on) $('ask-lookup').open = true;
+  fill($('ask-suggest'), on ? SUGGESTIONS.map((q) => h('button', { type: 'button', class: 'chip', text: q,
+    onclick: () => { $('ask-q').value = q; $('ask-asof').value = ''; askQuestion(); } })) : null);
+  state.vocab = await api('/api/vocabulary');
+  const subjects = Object.keys(state.vocab.subjects).sort();
+  const sSel = $('lk-subject');
+  const keep = sSel.value;
+  fill(sSel, subjects.map((n) => h('option', { value: n, text: n })));
+  sSel.value = subjects.includes(keep) ? keep : (subjects.includes('web-01') ? 'web-01' : subjects[0] || '');
+  fillLookupProps();
+  const cSel = $('lk-context'); const keepC = cSel.value;
+  fill(cSel, h('option', { value: '', text: 'Any' }), state.vocab.contexts.map((c) => h('option', { value: c, text: c })));
+  cSel.value = state.vocab.contexts.includes(keepC) ? keepC : '';
+  if (!subjects.length && !$('ask-result').childElementCount) {
+    fill($('ask-result'), h('p', { class: 'empty', text: 'Memory is empty. Play the scenario first, then ask about it.' }));
+  }
+}
+
+function fillLookupProps() {
+  const props = (state.vocab.subjects[$('lk-subject').value] || []).slice().sort();
+  const aSel = $('lk-attribute'); const keep = aSel.value;
+  fill(aSel, props.map((p) => h('option', { value: p, text: p })));
+  aSel.value = props.includes(keep) ? keep : (props[0] || '');
+}
+
+async function askQuestion(ev) {
+  if (ev) ev.preventDefault();
+  const question = $('ask-q').value.trim();
+  if (!question) { fill($('ask-result'), h('p', { class: 'form-error', text: 'Type a question first.' })); $('ask-q').focus(); return; }
+  await withBusy($('btn-ask'), 'Asking…', async () => {
+    const r = await api('/api/ask', { method: 'POST', body: { question, as_of: $('ask-asof').value || null } });
+    showAnswer(r);
+  });
+}
+
+async function lookUp(ev) {
+  ev.preventDefault();
+  const btn = ev.submitter || $('form-lookup').querySelector('button');
+  await withBusy(btn, 'Looking up…', async () => {
+    const r = await api('/api/ask', { method: 'POST', body: {
+      subject: $('lk-subject').value, attribute: $('lk-attribute').value,
+      context: $('lk-context').value || null, as_of: $('lk-asof').value || null } });
+    showAnswer(r);
+  });
+}
+
+function showAnswer(r) {
+  const it = r.interpreted;
+  const when = it.is_today ? 'today' : `on ${fmtDate(it.date)}`;
+  const read = `${it.subject}, ${it.attribute}, ${it.context ? `${it.context} environment` : 'any environment'}, ${when}`;
+  fill($('ask-result'),
+    h('p', { class: 'ask-read' }, r.method === 'ai' ? 'Understood as: ' : 'Looked up: ', h('b', { text: read }),
+      r.method === 'ai' && r.model ? ` (AI reader ${r.model})` : ''),
+    r.notes && r.notes.length ? h('ul', { class: 'notes' }, r.notes.map((n) => h('li', { text: n }))) : null,
+    r.answers.length
+      ? h('div', { class: 'answers' }, r.answers.map((a) => {
+        const st = statusOf(a.status);
+        return h('article', { class: `answer tone-${st.tone}` },
+          h('p', { class: 'ans-label', text: `${it.subject} ${it.attribute}${a.context ? ` (${a.context})` : ''}` }),
+          h('p', { class: 'ans-value' }, h('code', { class: 'value', text: a.value })),
+          pill(st),
+          h('p', { class: 'ans-meta', text: `True from ${fmtDate(a.since)}${a.until ? ` to ${fmtDate(a.until)}` : ''}. Source: ${a.source} (trust ${a.trust.toFixed(1)}), reported ${a.reports} time${a.reports === 1 ? '' : 's'}, confidence ${Math.round(a.confidence * 100)}%.` }),
+          h('button', { type: 'button', class: 'btn small quiet', onclick: () => showOnGraph(a.fact_id), text: 'Show on graph' }));
+      }))
+      : h('p', { class: 'ans-none', text: `No answer: nothing in memory was true for this ${when}.` }),
+    r.warnings.length ? [h('h3', { class: 'warn-head', text: 'Before you rely on this' }),
+      h('ul', { class: 'warnings' }, r.warnings.map((w) =>
+        h('li', { class: `tone-${WARN_TONE[w.kind] || 'history'}` }, h('span', { class: 'warn-mark', 'aria-hidden': 'true' }), w.text)))] : null);
+}
+
 // compare
 async function runCompare() {
   await withBusy($('btn-compare'), 'Running…', async () => {
@@ -893,6 +979,9 @@ function bind() {
   $('btn-discard-preview').addEventListener('click', discardPreview);
   $('form-manual').addEventListener('submit', saveManual);
   $('btn-compare').addEventListener('click', runCompare);
+  $('form-ask').addEventListener('submit', askQuestion);
+  $('form-lookup').addEventListener('submit', lookUp);
+  $('lk-subject').addEventListener('change', fillLookupProps);
   for (const t of TABS) $(`tab-${t}`).addEventListener('click', () => selectTab(t));
   document.querySelector('.tabs').addEventListener('keydown', onTabKey);
   for (const id of ['mem-asof', 'mem-status', 'mem-subject']) $(id).addEventListener('change', renderTab);
