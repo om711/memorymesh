@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
-    monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("LLM_PROVIDER", "none")   # never call a real LLM in tests
     import backend.app as appmod
     importlib.reload(appmod)
@@ -122,7 +121,6 @@ def test_ai_gate_returns_429(monkeypatch, tmp_path):
 
     import backend.app as appmod
     from tests.test_extractor import FakeLLM, one_fact
-    monkeypatch.setenv("DB_PATH", str(tmp_path / "gate.db"))
     monkeypatch.setenv("LLM_PROVIDER", "none")
     monkeypatch.setenv("AI_LIMIT_PER_VISITOR", "1/60")
     importlib.reload(appmod)
@@ -152,3 +150,31 @@ def test_ask_endpoints(client):
     assert client.post("/api/ask", json={"subject": "web-01"}).status_code == 400
     assert client.post("/api/ask", json={"subject": "web-01", "attribute": "x", "as_of": "March"}).status_code == 422
     assert "web-01" in client.get("/api/vocabulary").json()["subjects"]
+
+
+
+def test_each_visitor_gets_private_memory(client):
+    from backend.sessions import COOKIE
+    client.post("/api/demo/load")
+    visitor_a = client.cookies.get(COOKIE)
+    assert visitor_a and len(client.get("/api/facts").json()) > 0
+
+    client.cookies.clear()                                   # a different browser
+    assert client.get("/api/facts").json() == []
+    client.post("/api/demo/reset")                           # B clears only B's memory
+    visitor_b = client.cookies.get(COOKIE)
+    assert visitor_b and visitor_b != visitor_a
+
+    client.cookies.clear()
+    client.cookies.set(COOKIE, visitor_a)                    # back to A
+    assert len(client.get("/api/facts").json()) > 0
+
+
+def test_session_cookie_is_httponly_and_forged_ids_replaced(client):
+    r = client.get("/api/health")
+    cookie = r.headers.get("set-cookie", "").lower()
+    assert "mm_session=" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+    client.cookies.clear()
+    client.cookies.set("mm_session", "not valid!")
+    r = client.get("/api/health")
+    assert "mm_session=" in r.headers.get("set-cookie", "")     # replaced with a fresh id

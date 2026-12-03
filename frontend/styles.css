@@ -73,6 +73,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .player h1 { font-size: clamp(1.75rem, 3.2vw, 2.4rem); font-weight: 700; letter-spacing: -0.02em; }
 .lede { margin-top: .6rem; color: var(--ink-2); max-width: 46ch; }
+.privacy { margin-top: .5rem; color: var(--ink-3); font-size: .875rem; max-width: 52ch; }
 .player-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.25rem; }
 .up-next { margin-top: .9rem; color: var(--ink-2); font-size: .95rem; max-width: 52ch; min-height: 3em; }
 .up-next q { color: var(--ink); }

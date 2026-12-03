@@ -4,7 +4,7 @@
 | Layer | Choice | Why |
 |---|---|---|
 | Backend | Python 3.11+, FastAPI, Uvicorn | You already know Python/FastAPI; auto-generated API docs at `/docs` help the demo |
-| Database | SQLite (stdlib `sqlite3`) | Zero setup, one file, enough for a demo; schema ports to Postgres later |
+| Database | SQLite (stdlib `sqlite3`), one in-memory database per visitor (`backend/sessions.py`) | Zero setup; private memory per browser via a session cookie; schema ports to Postgres later |
 | Validation | Pydantic (ships with FastAPI) | Request/response validation, LLM-output validation |
 | LLM | Free tier: Gemini API **or** Groq (choose on Day 2 after checking current limits) | Only used for extraction (+ optional answer phrasing); behind one `llm.py` adapter |
 | Frontend | Plain HTML/CSS/JS, served by FastAPI as static files | Your strongest frontend option; no build step |
@@ -155,7 +155,8 @@ Input: new fact `N`, active facts `E` with the same normalised `subject` + `attr
 - All SQL uses parameterised queries (no string formatting) → no SQL injection.
 - Input length limits on ingest text; dates validated by Pydantic.
 - The frontend renders user text with `textContent`, never `innerHTML` → no stored XSS.
-- No auth (single-user demo). Stated as a known limitation.
+- Each browser gets a random 192-bit session id in an HttpOnly, SameSite=Lax cookie (Secure over HTTPS). It selects that visitor's private in-memory database; ids that don't match the expected format are replaced. At most 200 visitors' memories are kept (least recently used dropped), and one unused for 6 hours is dropped. One request at a time per visitor (per-session lock).
+- No accounts: memory is tied to the browser, not a person. Sessions live in one server process, so several processes would need a shared store (Postgres per team in production).
 - LLM calls have a timeout; failures never crash ingest.
 - AI calls are rate-limited per visitor and overall (`backend/ratelimit.py`, HTTP 429), so a public deployment can't exhaust the free-tier quota.
 - On a 429 from the provider, the client waits for `Retry-After` (up to 30 s) and retries once.
@@ -176,6 +177,7 @@ memorymesh/
 │   ├── ask.py            # question → lookup (LLM), and the rule-based answer with warnings
 │   ├── benchmark.py      # append-only log, overwrite store vs MemoryMesh
 │   ├── ratelimit.py      # per-visitor and overall limits on AI calls
+│   ├── sessions.py       # private in-memory database per visitor (cookie, LRU cap, idle expiry)
 │   ├── service.py        # framework-free logic behind each endpoint
 │   └── scenarios/infra_demo.json
 ├── frontend/

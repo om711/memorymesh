@@ -1,14 +1,14 @@
 """MemoryMesh HTTP API (FastAPI).
 
 Thin layer: validate input with Pydantic, call backend.service, map errors
-to HTTP status codes. Run from the repo root:
+to HTTP status codes. Each visitor (browser) gets a private memory, chosen by
+a session cookie (backend/sessions.py). Run from the repo root:
 
     uvicorn backend.app:app --reload
 
 Interactive API docs: http://127.0.0.1:8000/docs
 """
 import os
-import threading
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -20,46 +20,66 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, service
+from . import service
 from .ask import AskError
 from .extractor import ExtractionError
 from .llm import LLMError, LLMUnavailable, from_env
 from .memory import IngestError, NotFoundError
 from .ratelimit import AIGate, RateLimited
+from .sessions import COOKIE, SessionStore, new_id, valid_id
 
 load_dotenv()
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+SESSION_MAX_AGE = 7 * 24 * 3600          # cookie lifetime; the memory itself expires sooner
 
 
 class _State:
-    conn = None
+    sessions = None
     llm = None
     gate = None
-    lock = threading.Lock()  # one SQLite connection, one request at a time
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _State.conn = db.connect(os.getenv("DB_PATH", "memorymesh.db"))
-    db.init_db(_State.conn)
+    _State.sessions = SessionStore(
+        max_sessions=int(os.getenv("MAX_SESSIONS", "200")),
+        idle_seconds=float(os.getenv("SESSION_IDLE_HOURS", "6")) * 3600)
     _State.llm = from_env()
     _State.gate = AIGate(os.getenv("AI_LIMIT_PER_VISITOR", "8/60"),
                          os.getenv("AI_LIMIT_OVERALL", "20/60"))
     yield
-    _State.conn.close()
+    _State.sessions.close_all()
 
 
 app = FastAPI(
     title="MemoryMesh API",
-    version="0.6.0",
-    description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03).",
+    version="0.7.0",
+    description="Conflict-aware long-term memory for AI assistants (SNH'26, SNH-AI-03). "
+                "Each visitor gets a private memory.",
     lifespan=lifespan,
 )
 
 
-def _run(fn, *args, **kwargs):
-    with _State.lock:
-        return fn(_State.conn, *args, **kwargs)
+@app.middleware("http")
+async def visitor_session(request: Request, call_next):
+    """Give each browser a random session id; it selects that visitor's memory."""
+    sid = request.cookies.get(COOKIE)
+    fresh = not valid_id(sid)
+    if fresh:
+        sid = new_id()
+    request.state.sid = sid
+    response = await call_next(request)
+    if fresh:
+        response.set_cookie(COOKIE, sid, max_age=SESSION_MAX_AGE, httponly=True,
+                            samesite="lax", secure=request.url.scheme == "https", path="/")
+    return response
+
+
+def _run(request: Request, fn, *args, **kwargs):
+    """Run a service function on THIS visitor's memory, one request at a time."""
+    conn, lock = _State.sessions.get(request.state.sid)
+    with lock:
+        return fn(conn, *args, **kwargs)
 
 
 @app.exception_handler(IngestError)
@@ -162,13 +182,13 @@ def _fact_dict(f: FactInput) -> dict:
 # ---------- endpoints ----------
 
 @app.get("/api/health", tags=["system"])
-def health():
-    return _run(service.health, _State.llm)
+def health(request: Request):
+    return _run(request, service.health, _State.llm)
 
 
 @app.get("/api/sources", tags=["system"])
-def sources():
-    return _run(service.list_sources)
+def sources(request: Request):
+    return _run(request, service.list_sources)
 
 
 @app.post("/api/ingest", tags=["memory"])
@@ -176,7 +196,7 @@ def ingest(req: IngestRequest, request: Request):
     facts = [_fact_dict(f) for f in req.facts] if req.facts else None
     if not facts:
         _gate(request)
-    return _run(service.ingest, req.source_id, text=req.text, facts=facts,
+    return _run(request, service.ingest, req.source_id, text=req.text, facts=facts,
                 observed_at=_iso(req.observed_at), llm=_State.llm)
 
 
@@ -184,32 +204,32 @@ def ingest(req: IngestRequest, request: Request):
 def extract(req: ExtractRequest, request: Request):
     """Preview: free text -> structured facts. Saves nothing."""
     _gate(request)
-    return _run(service.extract_preview, req.text, _iso(req.observed_at), _State.llm)
+    return _run(request, service.extract_preview, req.text, _iso(req.observed_at), _State.llm)
 
 
 @app.get("/api/facts", tags=["memory"])
-def facts(status: Optional[str] = None, subject: Optional[str] = None,
+def facts(request: Request, status: Optional[str] = None, subject: Optional[str] = None,
           today: Optional[date] = None):
-    return _run(service.list_facts, status=status, subject=subject, today=_iso(today))
+    return _run(request, service.list_facts, status=status, subject=subject, today=_iso(today))
 
 
 @app.get("/api/facts/as-of", tags=["memory"])
-def facts_as_of(on_date: date = Query(alias="date"), subject: Optional[str] = None,
-                attribute: Optional[str] = None,
+def facts_as_of(request: Request, on_date: date = Query(alias="date"),
+                subject: Optional[str] = None, attribute: Optional[str] = None,
                 context: Optional[str] = Query(
                     default=None, description="Omit for any context; empty for 'general'")):
-    return _run(service.facts_as_of, on_date.isoformat(), subject=subject,
+    return _run(request, service.facts_as_of, on_date.isoformat(), subject=subject,
                 attribute=attribute, context=context)
 
 
 @app.get("/api/subjects", tags=["memory"])
-def subjects():
-    return _run(service.list_subjects)
+def subjects(request: Request):
+    return _run(request, service.list_subjects)
 
 
 @app.get("/api/subjects/{subject}/timeline", tags=["memory"])
-def timeline(subject: str, today: Optional[date] = None):
-    return _run(service.subject_timeline, subject, today=_iso(today))
+def timeline(subject: str, request: Request, today: Optional[date] = None):
+    return _run(request, service.subject_timeline, subject, today=_iso(today))
 
 
 @app.post("/api/ask", tags=["memory"])
@@ -218,46 +238,47 @@ def ask(req: AskRequest, request: Request):
     you mean (rate-limited); subject + attribute skips the AI."""
     if req.question and req.question.strip():
         _gate(request)
-    return _run(service.ask, question=req.question, subject=req.subject,
+    return _run(request, service.ask, question=req.question, subject=req.subject,
                 attribute=req.attribute, context=req.context, on_date=_iso(req.as_of),
                 llm=_State.llm)
 
 
 @app.get("/api/vocabulary", tags=["memory"])
-def vocabulary():
+def vocabulary(request: Request):
     """Subjects, their properties and the environments memory knows about."""
-    return _run(service.vocabulary_info)
+    return _run(request, service.vocabulary_info)
 
 
 @app.get("/api/graph", tags=["memory"])
-def graph(today: Optional[date] = None):
+def graph(request: Request, today: Optional[date] = None):
     """Facts, 'depends on' and 'replaced by' links, and per-fact provenance."""
-    return _run(service.memory_graph, today=_iso(today))
+    return _run(request, service.memory_graph, today=_iso(today))
 
 
 @app.get("/api/decisions", tags=["memory"])
-def decisions(limit: int = Query(default=200, ge=1, le=1000)):
-    return _run(service.list_decisions, limit)
+def decisions(request: Request, limit: int = Query(default=200, ge=1, le=1000)):
+    return _run(request, service.list_decisions, limit)
 
 
 @app.get("/api/review", tags=["review"])
-def review_queue(today: Optional[date] = None):
-    return _run(service.get_review_queue, today=_iso(today))
+def review_queue(request: Request, today: Optional[date] = None):
+    return _run(request, service.get_review_queue, today=_iso(today))
 
 
 @app.post("/api/review/{fact_id}", tags=["review"])
-def review(fact_id: int, req: ReviewRequest):
-    return _run(service.review, fact_id, req.action, today=_iso(req.today))
+def review(fact_id: int, req: ReviewRequest, request: Request):
+    return _run(request, service.review, fact_id, req.action, today=_iso(req.today))
 
 
 @app.post("/api/demo/reset", tags=["demo"])
-def demo_reset():
-    return _run(service.demo_reset)
+def demo_reset(request: Request):
+    """Clear THIS visitor's memory."""
+    return _run(request, service.demo_reset)
 
 
 @app.post("/api/demo/load", tags=["demo"])
-def demo_load():
-    return _run(service.demo_load)
+def demo_load(request: Request):
+    return _run(request, service.demo_load)
 
 
 @app.post("/api/benchmark/run", tags=["demo"])
@@ -272,9 +293,9 @@ def demo_scenario():
 
 
 @app.post("/api/demo/step/{index}", tags=["demo"])
-def demo_step(index: int):
+def demo_step(index: int, request: Request):
     """Play statement `index` of the scripted scenario (1 resets memory first)."""
-    return _run(service.demo_step, index)
+    return _run(request, service.demo_step, index)
 
 
 # Frontend (registered last so /api/* routes take priority)

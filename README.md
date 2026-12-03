@@ -9,7 +9,7 @@ When an AI assistant learns something new, most memory systems either **append**
 
 MemoryMesh decides, for every new fact, whether it **replaces, refines, coexists with, or is rejected by** what is already known. It keeps every past version with its source and validity dates, and when a fact changes it **flags every fact that depended on it** for a person to re-check.
 
-**Live demo:** _add your Render URL here_ · **Video:** _add link_
+**Live demo:** https://memorymesh-0xwu.onrender.com · **Video:** _add link_
 
 ---
 
@@ -68,6 +68,7 @@ Same caveats: small, hand-written set; observed dates are given to the model.
 
 - **Step-by-step demo player**: 15 conflicting statements, each shown with its source, trust, decision, reason and ripple of affected facts
 - **Add a statement in plain English**: the AI reader turns it into facts, and you check and edit them before saving
+- **Private memory for each visitor**: every browser gets its own memory, chosen by a random session cookie, so judges and visitors never see or change each other's data
 - **Enter facts by hand**: the whole system works with the AI switched off
 - **Decision log**: every decision with a plain-English reason; flagged facts nested under their cause
 - **Ask MemoryMesh**: "What Python is web-01 prod on?" or "…on 1 March?" The AI only works out what you're asking about, choosing from names already in memory; the answer comes from the rules, with its source, confidence and anything to know before relying on it. A lookup form gives the same answer with the AI off
@@ -108,7 +109,7 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md)
 | Part | Choice |
 |---|---|
 | Backend | Python 3.11, FastAPI, Uvicorn, Pydantic |
-| Storage | SQLite (Python standard library) |
+| Storage | SQLite (Python standard library): one private in-memory database per visitor |
 | AI reader | Groq API (`openai/gpt-oss-120b`) or Google Gemini API, free tier, via `httpx` |
 | Frontend | Plain HTML, CSS and JavaScript (no build step), served by FastAPI |
 | Tests | pytest; Playwright browser checks during development |
@@ -138,7 +139,8 @@ Without an LLM key everything except "Read statement" works: the scripted demo u
 | `LLM_MIN_INTERVAL` | `2` | Seconds between LLM calls |
 | `AI_LIMIT_PER_VISITOR` | `8/60` | AI calls allowed per visitor per 60 s |
 | `AI_LIMIT_OVERALL` | `20/60` | AI calls allowed for everyone per 60 s |
-| `DB_PATH` | `memorymesh.db` | SQLite file |
+| `MAX_SESSIONS` | `200` | Visitors whose memory is kept at once (least recently used dropped first) |
+| `SESSION_IDLE_HOURS` | `6` | Hours before an unused visitor's memory is dropped |
 
 ## Deploy (Render, free)
 
@@ -147,7 +149,7 @@ Without an LLM key everything except "Read statement" works: the scripted demo u
 3. When asked, paste your Groq key into `LLM_API_KEY`.
 4. Open the URL, then `/api/health`. It should say `"llm_enabled": true`.
 
-Free-plan behaviour to expect: the service sleeps after 15 minutes without traffic and takes about a minute to wake, and its SQLite file is reset when it sleeps or redeploys. The demo always starts with "Play statement 1", which clears memory anyway. **Open the URL a minute before you present.**
+Free-plan behaviour to expect: the service sleeps after 15 minutes without traffic and takes about a minute to wake, and every visitor's memory (kept in RAM) is cleared when it sleeps or redeploys. The demo always starts with "Play statement 1", which clears memory anyway. **Open the URL a minute before you present.**
 
 ## API
 
@@ -181,7 +183,7 @@ python -m pytest -q              # engine rules, scenario, service, extractor, r
 python -m scripts.check_llm      # real LLM extraction accuracy (needs .env, ~2 minutes)
 ```
 
-Tests cover every decision rule, the full scenario, transitive and cyclic dependencies, bad input, SQL text stored safely as data, the LLM adapter (rate-limit retry, bad keys, bad JSON) using a fake model, and every API route. During development the frontend was also driven in Chrome with Playwright: all flows, keyboard tab navigation, mobile width, and an `<img onerror>` statement rendering as plain text.
+Tests cover each visitor's memory staying private (including a second browser's "Clear memory" leaving the first untouched), every decision rule, the full scenario, transitive and cyclic dependencies, bad input, SQL text stored safely as data, the LLM adapter (rate-limit retry, bad keys, bad JSON) using a fake model, and every API route. During development the frontend was also driven in Chrome with Playwright: all flows, keyboard tab navigation, mobile width, and an `<img onerror>` statement rendering as plain text.
 
 ## Limitations
 
@@ -189,7 +191,7 @@ Tests cover every decision rule, the full scenario, transitive and cyclic depend
 - A fact with no environment and one with "prod" are treated as different environments.
 - Disputed *retractions* are logged but can't be accepted from the review queue.
 - Trust scores are fixed per source (set in `backend/db.py`), not learned.
-- Single SQLite connection, no authentication: built for a demo, not many concurrent users.
+- Memory is private per browser but kept in RAM by one server process: it resets on restart, and there are no accounts. Production would use Postgres with a separate store per team.
 - The comparison and extraction numbers come from one small hand-written scenario.
 
 ## Future work
