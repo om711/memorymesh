@@ -5,6 +5,4 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
-
-# Internal planning notes (kept locally, not published)
 notes/
