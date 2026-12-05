@@ -9,7 +9,7 @@ When an AI assistant learns something new, most memory systems either **append**
 
 MemoryMesh decides, for every new fact, whether it **replaces, refines, coexists with, or is rejected by** what is already known. It keeps every past version with its source and validity dates, and when a fact changes it **flags every fact that depended on it** for a person to re-check.
 
-**Live demo:** https://memorymesh-0xwu.onrender.com · **Video:** _add link_
+**Live demo:** https://memorymesh-0xwu.onrender.com · **Video:**(https://drive.google.com/drive/folders/1EuKRuialBCGNCKQsBuvqWKoUh-_o47se?usp=drive_link)
 
 ---
 
